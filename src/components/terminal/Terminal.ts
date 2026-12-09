@@ -1,5 +1,7 @@
 import styled from 'styled-components';
 
+import { canHover } from '../../styles/interaction';
+
 const Terminal = styled.section`
   display: flex;
   flex-direction: column;
@@ -45,9 +47,11 @@ export const TerminalAction = styled.button`
   color: var(--workbench-muted);
   cursor: pointer;
 
-  &:hover {
-    background: var(--workbench-hover);
-    color: var(--workbench-text);
+  ${canHover} {
+    &:hover {
+      background: var(--workbench-hover);
+      color: var(--workbench-text);
+    }
   }
 `;
 

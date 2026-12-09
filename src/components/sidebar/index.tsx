@@ -1,4 +1,4 @@
-import { FormEvent, MouseEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, MouseEvent, useRef, useState } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
 
 import {
@@ -28,15 +28,19 @@ import {
   FileList,
   FileRow,
   NewFileButton,
+  whenDialogHidden,
   ProjectHeader,
   WorkbenchDialog,
 } from './Files';
 
-type DialogState =
-  | { type: 'new-file' }
-  | { type: 'rename-file'; filename: string }
-  | { type: 'delete-file'; filename: string }
-  | null;
+// One object for the file dialog: which one is open, the file it acts on,
+// and its form state. These always change together.
+interface FileDialog {
+  type: 'new-file' | 'rename-file' | 'delete-file';
+  filename: string;
+  value: string;
+  error: string;
+}
 
 const Sidebar = () => {
   const files = useAtomValue(projectFileSummariesAtom);
@@ -47,41 +51,34 @@ const Sidebar = () => {
   const removeFile = useSetAtom(removeProjectFileAtom);
   const renameFile = useSetAtom(renameProjectFileAtom);
   const selectFile = useSetAtom(selectProjectFileAtom);
-  const [dialogState, setDialogState] = useState<DialogState>(null);
-  const [dialogValue, setDialogValue] = useState('');
-  const [dialogError, setDialogError] = useState('');
+  const [dialog, setDialog] = useState<FileDialog | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
 
-  useEffect(() => {
-    if (dialogState && !dialogRef.current?.open) dialogRef.current?.showModal();
-  }, [dialogState]);
+  const openDialog = (type: FileDialog['type'], filename = '') => {
+    setDialog({ type, filename, value: type === 'rename-file' ? filename : '', error: '' });
+    if (!dialogRef.current?.open) dialogRef.current?.showModal();
+  };
 
-  const openDialog = (nextDialog: DialogState) => {
-    setDialogValue(nextDialog?.type === 'rename-file' ? nextDialog.filename : '');
-    setDialogError('');
-    setDialogState(nextDialog);
+  const updateDialog = (patch: Partial<Pick<FileDialog, 'value' | 'error'>>) => {
+    setDialog((current) => current && { ...current, ...patch });
   };
 
   const addNamedFile = (filename: string) => {
     addFile({ name: filename, language: getLanguageFromFilename(filename), value: '' });
   };
 
-  const closeDialog = () => {
-    dialogRef.current?.close();
-    setDialogState(null);
-    setDialogValue('');
-    setDialogError('');
-  };
+  const closeDialog = () => dialogRef.current?.close();
 
   const createFile = (event: FormEvent) => {
     event.preventDefault();
-    const filename = dialogValue.trim();
+    if (!dialog) return;
+    const filename = dialog.value.trim();
     if (!isValidNewFilename(filename)) {
-      setDialogError('New files must use a valid .css or .js filename.');
+      updateDialog({ error: 'New files must use a valid .css or .js filename.' });
       return;
     }
     if (fileNames.some((name) => name.toLowerCase() === filename.toLowerCase())) {
-      setDialogError('A file with this name already exists.');
+      updateDialog({ error: 'A file with this name already exists.' });
       return;
     }
     addNamedFile(filename);
@@ -90,18 +87,18 @@ const Sidebar = () => {
 
   const renameSelectedFile = (event: FormEvent) => {
     event.preventDefault();
-    if (dialogState?.type !== 'rename-file') return;
-    const nextName = dialogValue.trim();
+    if (dialog?.type !== 'rename-file') return;
+    const nextName = dialog.value.trim();
     if (!isValidFilename(nextName)) {
-      setDialogError('Use a valid .html, .css, or .js filename.');
+      updateDialog({ error: 'Use a valid .html, .css, or .js filename.' });
       return;
     }
-    if (fileNames.some((name) => name !== dialogState.filename && name.toLowerCase() === nextName.toLowerCase())) {
-      setDialogError('A file with this name already exists.');
+    if (fileNames.some((name) => name !== dialog.filename && name.toLowerCase() === nextName.toLowerCase())) {
+      updateDialog({ error: 'A file with this name already exists.' });
       return;
     }
-    if (!renameFile({ filename: dialogState.filename, nextName })) {
-      setDialogError('The file could not be renamed.');
+    if (!renameFile({ filename: dialog.filename, nextName })) {
+      updateDialog({ error: 'The file could not be renamed.' });
       return;
     }
     closeDialog();
@@ -109,12 +106,12 @@ const Sidebar = () => {
 
   const deleteFile = (event: FormEvent) => {
     event.preventDefault();
-    if (dialogState?.type !== 'delete-file') return;
+    if (dialog?.type !== 'delete-file') return;
     if (files.length === 1) {
-      setDialogError('Keep at least one file in the project.');
+      updateDialog({ error: 'Keep at least one file in the project.' });
       return;
     }
-    removeFile(dialogState.filename);
+    removeFile(dialog.filename);
     closeDialog();
   };
 
@@ -133,7 +130,7 @@ const Sidebar = () => {
       <ExplorerPane>
         <ExplorerHeader>
           <h2>Files</h2>
-          <NewFileButton type='button' onClick={() => openDialog({ type: 'new-file' })}>New file</NewFileButton>
+          <NewFileButton type='button' onClick={() => openDialog('new-file')}>New file</NewFileButton>
         </ExplorerHeader>
         <ProjectHeader title={projectName}><Icon name='chevron-down' size={14} /><span>{projectName}</span></ProjectHeader>
         <FileList aria-label='Project files'>
@@ -144,11 +141,11 @@ const Sidebar = () => {
                 <span>{file.name}</span>
               </FileButton>
               <FileActions>
-                <FileActionButton type='button' aria-label={`Rename ${file.name}`} title={`Rename ${file.name}`} onClick={() => openDialog({ type: 'rename-file', filename: file.name })}>
+                <FileActionButton type='button' aria-label={`Rename ${file.name}`} title={`Rename ${file.name}`} onClick={() => openDialog('rename-file', file.name)}>
                   <Icon name='edit' size={14} />
                 </FileActionButton>
                 {!/\.html$/i.test(file.name) && (
-                  <FileActionButton type='button' aria-label={`Delete ${file.name}`} title={`Delete ${file.name}`} onClick={() => openDialog({ type: 'delete-file', filename: file.name })}>
+                  <FileActionButton type='button' aria-label={`Delete ${file.name}`} title={`Delete ${file.name}`} onClick={() => openDialog('delete-file', file.name)}>
                     <Icon name='delete' size={14} />
                   </FileActionButton>
                 )}
@@ -164,28 +161,28 @@ const Sidebar = () => {
         )}
       </ExplorerPane>
 
-      <WorkbenchDialog ref={dialogRef} onCancel={closeDialog} onClick={closeDialogOnBackdrop} onClose={() => setDialogState(null)}>
-        {dialogState?.type === 'new-file' && (
+      <WorkbenchDialog ref={dialogRef} onClick={closeDialogOnBackdrop} {...whenDialogHidden(() => setDialog(null))}>
+        {dialog?.type === 'new-file' && (
           <form onSubmit={createFile}>
             <h2>New file</h2>
-            <label htmlFor='new-file-name'>File name<input id='new-file-name' name='fileName' autoFocus value={dialogValue} onChange={(event) => setDialogValue(event.target.value)} placeholder='component.js' /></label>
-            {dialogError && <DialogError role='alert'>{dialogError}</DialogError>}
+            <label htmlFor='new-file-name'>File name<input id='new-file-name' name='fileName' autoFocus value={dialog.value} onChange={(event) => updateDialog({ value: event.target.value })} placeholder='component.js' /></label>
+            {dialog.error && <DialogError role='alert'>{dialog.error}</DialogError>}
             <DialogActions><DialogButton type='button' onClick={closeDialog}>Cancel</DialogButton><DialogButton $primary type='submit'>Create file</DialogButton></DialogActions>
           </form>
         )}
-        {dialogState?.type === 'rename-file' && (
+        {dialog?.type === 'rename-file' && (
           <form onSubmit={renameSelectedFile}>
-            <h2>Rename {dialogState.filename}</h2>
-            <label htmlFor='rename-file-name'>File name<input id='rename-file-name' name='fileName' autoFocus value={dialogValue} onChange={(event) => setDialogValue(event.target.value)} /></label>
-            {dialogError && <DialogError role='alert'>{dialogError}</DialogError>}
+            <h2>Rename {dialog.filename}</h2>
+            <label htmlFor='rename-file-name'>File name<input id='rename-file-name' name='fileName' autoFocus value={dialog.value} onChange={(event) => updateDialog({ value: event.target.value })} /></label>
+            {dialog.error && <DialogError role='alert'>{dialog.error}</DialogError>}
             <DialogActions><DialogButton type='button' onClick={closeDialog}>Cancel</DialogButton><DialogButton $primary type='submit'>Rename file</DialogButton></DialogActions>
           </form>
         )}
-        {dialogState?.type === 'delete-file' && (
+        {dialog?.type === 'delete-file' && (
           <form onSubmit={deleteFile}>
-            <h2>Delete {dialogState.filename}?</h2>
+            <h2>Delete {dialog.filename}?</h2>
             <p>This removes the file from the current project.</p>
-            {dialogError && <DialogError role='alert'>{dialogError}</DialogError>}
+            {dialog.error && <DialogError role='alert'>{dialog.error}</DialogError>}
             <DialogActions><DialogButton type='button' onClick={closeDialog}>Cancel</DialogButton><DialogButton $danger type='submit'>Delete file</DialogButton></DialogActions>
           </form>
         )}

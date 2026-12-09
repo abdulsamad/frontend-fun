@@ -24,7 +24,7 @@ export const Breadcrumbs = styled.div`
   span + span::before {
     content: '›';
     padding-inline: 7px;
-    color: #666;
+    color: var(--workbench-muted);
   }
 `;
 
@@ -64,16 +64,6 @@ export const StatusGroup = styled.div`
   display: flex;
   align-items: center;
   gap: 12px;
-
-  span:first-child::before {
-    content: '';
-    display: inline-block;
-    inline-size: 7px;
-    block-size: 7px;
-    margin-inline-end: 6px;
-    border-radius: 50%;
-    background: var(--workbench-success);
-  }
 `;
 
 export default EditorGroup;

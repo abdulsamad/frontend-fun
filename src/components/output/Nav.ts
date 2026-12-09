@@ -1,8 +1,10 @@
 import styled from 'styled-components';
 
+import { canHover, coarsePointer, pressFeedback } from '../../styles/interaction';
+
 export const PreviewToolbar = styled.header`
   display: grid;
-  grid-template-columns: auto minmax(120px, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
   min-block-size: 42px;
@@ -11,7 +13,11 @@ export const PreviewToolbar = styled.header`
   background: var(--workbench-elevated);
   color: var(--workbench-text);
 
-  @media (max-width: 620px) {
+  @container preview (max-width: 640px) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  @container preview (max-width: 400px) {
     display: flex;
     justify-content: flex-end;
   }
@@ -24,7 +30,7 @@ export const PreviewLabel = styled.span`
   letter-spacing: 0.05em;
   text-transform: uppercase;
 
-  @media (max-width: 620px) {
+  @container preview (max-width: 640px) {
     display: none;
   }
 `;
@@ -35,7 +41,8 @@ export const PreviewAddressBar = styled.div`
   min-inline-size: 0;
   min-block-size: 28px;
   padding-inline: 10px;
-  border: 1px solid #3c3c3c;
+  gap: 6px;
+  border: 1px solid var(--workbench-control-border);
   border-radius: 4px;
   background: var(--workbench-editor);
   color: var(--workbench-text);
@@ -48,14 +55,13 @@ export const PreviewAddressBar = styled.div`
     white-space: nowrap;
   }
 
-  @media (max-width: 620px) {
+  @container preview (max-width: 400px) {
     display: none;
   }
 `;
 
 export const PreviewModeBadge = styled.small`
   flex: none;
-  margin-inline-start: auto;
   padding: 1px 6px;
   border: 1px solid var(--workbench-border);
   border-radius: 3px;
@@ -75,13 +81,14 @@ export const PreviewStatus = styled.span<{ $status: 'updating' | 'ready' | 'erro
 
   &::before {
     content: '';
+    flex: none;
     inline-size: 7px;
     block-size: 7px;
     border-radius: 50%;
     background: ${({ $status }) => ($status === 'error' ? 'var(--workbench-danger)' : $status === 'ready' ? 'var(--workbench-success)' : '#cca700')};
   }
 
-  @media (max-width: 520px) {
+  @container preview (max-width: 340px) {
     span {
       display: none;
     }
@@ -99,10 +106,18 @@ export const ReloadButton = styled.button`
   background: transparent;
   color: var(--workbench-muted);
   cursor: pointer;
+  ${pressFeedback}
 
-  &:hover {
-    background: var(--workbench-hover);
-    color: var(--workbench-text);
+  ${canHover} {
+    &:hover {
+      background: var(--workbench-hover);
+      color: var(--workbench-text);
+    }
+  }
+
+  ${coarsePointer} {
+    min-inline-size: 36px;
+    min-block-size: 36px;
   }
 `;
 
@@ -110,7 +125,7 @@ export const PreviewControlGroup = styled.div`
   display: flex;
   align-items: center;
   padding: 2px;
-  border: 1px solid #3c3c3c;
+  border: 1px solid var(--workbench-control-border);
   border-radius: 4px;
   background: var(--workbench-editor);
 `;
@@ -126,15 +141,23 @@ export const PreviewControlButton = styled.button<{ $active?: boolean }>`
   background: ${({ $active }) => ($active ? 'var(--workbench-selected)' : 'transparent')};
   color: ${({ $active }) => ($active ? 'var(--workbench-text)' : 'var(--workbench-muted)')};
   cursor: pointer;
+  ${pressFeedback}
 
-  &:hover {
-    background: var(--workbench-hover);
-    color: var(--workbench-text);
+  ${canHover} {
+    &:hover {
+      background: ${({ $active }) => ($active ? 'var(--workbench-selected)' : 'var(--workbench-hover)')};
+      color: var(--workbench-text);
+    }
   }
 
   &:focus-visible {
     outline: 1px solid var(--workbench-focus);
     outline-offset: -1px;
+  }
+
+  ${coarsePointer} {
+    inline-size: 36px;
+    block-size: 32px;
   }
 `;
 

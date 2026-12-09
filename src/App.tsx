@@ -1,7 +1,7 @@
 import { Component, ErrorInfo, KeyboardEvent, lazy, ReactNode, Suspense, useEffect, useState } from 'react';
 import { Allotment } from 'allotment';
 import { useAtomValue } from 'jotai';
-import { ToastContainer } from 'react-toastify';
+import { Slide, ToastContainer } from 'react-toastify';
 
 import 'allotment/dist/style.css';
 
@@ -216,7 +216,7 @@ const App = () => {
   return (
     <>
       <GlobalStyles />
-      <ToastContainer position='bottom-right' autoClose={4500} closeOnClick pauseOnHover theme='dark' />
+      <ToastContainer position='bottom-right' autoClose={4500} closeOnClick pauseOnHover theme='dark' transition={Slide} />
       <AppErrorBoundary>
         {EMBED ? <LazyPane label='project'><EmbedWorkbench /></LazyPane> : <FullWorkbench />}
       </AppErrorBoundary>

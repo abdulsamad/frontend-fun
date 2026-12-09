@@ -1,28 +1,39 @@
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, useRef, useState } from 'react';
 import { useAtom } from 'jotai';
 import styled from 'styled-components';
 
 import { projectDependenciesAtom } from '../../state/projectAtoms';
 import { PreviewDependencyType } from '../../state/types';
-import { PopoverDetails, PopoverPanel } from '../../styles/Popover';
+import { canHover, coarsePointer } from '../../styles/interaction';
+import { CompactMenuLabels, PopoverDetails, PopoverPanel } from '../../styles/Popover';
+import Icon from '../Icon';
+import usePopoverDismiss from '../usePopoverDismiss';
 
 const Panel = styled(PopoverDetails)`
-  summary { box-sizing: border-box; display: flex; align-items: center; justify-content: center; block-size: 28px; padding-inline: 8px; border-radius: 3px; color: var(--workbench-muted); cursor: pointer; font-size: 0.75rem; line-height: 1; list-style: none; }
-  summary::-webkit-details-marker { display: none; }
-  summary:hover { background: var(--workbench-hover); color: var(--workbench-text); }
+  ${CompactMenuLabels}
 
-  .compact-label { display: none; }
+  summary { box-sizing: border-box; display: flex; align-items: center; justify-content: center; min-inline-size: 28px; block-size: 28px; padding-inline: 8px; border-radius: 3px; color: var(--workbench-muted); cursor: pointer; font-size: 0.75rem; line-height: 1; list-style: none; white-space: nowrap; }
+  summary::-webkit-details-marker { display: none; }
+
+  ${canHover} {
+    summary:hover { background: var(--workbench-hover); color: var(--workbench-text); }
+  }
+
   @media (max-width: 560px) {
-    .full-label { display: none; }
-    .compact-label { display: inline; }
+    summary { padding-inline: 6px; }
+  }
+
+  ${coarsePointer} {
+    summary { min-inline-size: 36px; block-size: 36px; }
   }
 `;
 
 const Content = styled(PopoverPanel).attrs({ $origin: 'top right' })`
-  position: fixed;
-  z-index: 20;
-  inset-block-start: 36px;
-  inset-inline-end: 8px;
+  position: absolute;
+  z-index: 30;
+  inset-block-start: 34px;
+  inset-inline-end: 0;
+  box-sizing: border-box;
   display: grid;
   gap: 10px;
   inline-size: min(380px, calc(100vw - 24px));
@@ -33,6 +44,14 @@ const Content = styled(PopoverPanel).attrs({ $origin: 'top right' })`
   box-shadow: 0 12px 28px rgb(0 0 0 / 35%);
   color: var(--workbench-text);
   font-size: 0.75rem;
+
+  /* On phones the panel spans the screen instead of hanging off the trigger. */
+  @media (max-width: 560px) {
+    position: fixed;
+    inset-block-start: calc(var(--top-bar-height) + 2px);
+    inset-inline: 8px;
+    inline-size: auto;
+  }
 `;
 
 const DependencyRow = styled.div`
@@ -42,9 +61,25 @@ const DependencyRow = styled.div`
   gap: 7px;
   min-inline-size: 0;
 
-  span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-code); }
-  button { border: 0; background: transparent; color: var(--workbench-muted); cursor: pointer; }
-  button:hover { color: var(--workbench-text); }
+  > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-code); }
+  > span:last-of-type { display: flex; }
+
+  button {
+    display: inline-grid;
+    place-items: center;
+    min-inline-size: 24px;
+    min-block-size: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--workbench-muted);
+    cursor: pointer;
+  }
+
+  ${canHover} {
+    button:hover { background: var(--workbench-hover); color: var(--workbench-text); }
+  }
 `;
 
 const AddForm = styled.form`
@@ -52,8 +87,33 @@ const AddForm = styled.form`
   grid-template-columns: 92px 1fr auto;
   gap: 6px;
 
-  input, select { min-inline-size: 0; border: 1px solid var(--workbench-border); background: var(--workbench-editor); color: var(--workbench-text); padding: 5px; }
-  button { border: 1px solid var(--workbench-border); background: var(--workbench-hover); color: var(--workbench-text); cursor: pointer; }
+  input, select { min-inline-size: 0; min-block-size: 28px; border: 1px solid var(--workbench-control-border); border-radius: 3px; background: var(--workbench-editor); color: var(--workbench-text); padding-inline: 6px; }
+  button { padding-inline: 10px; border: 1px solid var(--workbench-control-border); border-radius: 3px; background: var(--workbench-hover); color: var(--workbench-text); cursor: pointer; }
+`;
+
+const Presets = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+
+  span { color: var(--workbench-muted); }
+
+  button {
+    min-block-size: 24px;
+    padding-inline: 8px;
+    border: 1px solid var(--workbench-control-border);
+    border-radius: 3px;
+    background: var(--workbench-editor);
+    color: var(--workbench-text);
+    cursor: pointer;
+  }
+
+  ${canHover} {
+    button:hover:not(:disabled) { background: var(--workbench-hover); }
+  }
+
+  button:disabled { color: var(--workbench-muted); cursor: default; }
 `;
 
 const presets = [
@@ -70,14 +130,7 @@ const Dependencies = () => {
   const [url, setUrl] = useState('');
   const [error, setError] = useState('');
   const panelRef = useRef<HTMLDetailsElement>(null);
-
-  useEffect(() => {
-    const closeOnOutsideClick = (event: PointerEvent) => {
-      if (panelRef.current && !panelRef.current.contains(event.target as Node)) panelRef.current.open = false;
-    };
-    document.addEventListener('pointerdown', closeOnOutsideClick);
-    return () => document.removeEventListener('pointerdown', closeOnOutsideClick);
-  }, []);
+  usePopoverDismiss(panelRef);
 
   const addDependency = (event: FormEvent) => {
     event.preventDefault();
@@ -109,7 +162,10 @@ const Dependencies = () => {
 
   return (
     <Panel ref={panelRef}>
-      <summary><span className='full-label'>Dependencies ({dependencies.filter(({ enabled }) => enabled).length})</span><span className='compact-label'>Deps</span></summary>
+      <summary title='Dependencies'>
+        <span className='full-label'>Dependencies ({dependencies.filter(({ enabled }) => enabled).length})</span>
+        <span className='compact-label'><Icon name='package' size={16} /></span>
+      </summary>
       <Content>
         <strong>CDN dependencies</strong>
         <small>HTTPS resources load before your project code. External requests follow browser CORS rules.</small>
@@ -132,7 +188,12 @@ const Dependencies = () => {
           <button type='submit'>Add</button>
         </AddForm>
         {error && <span role='alert'>{error}</span>}
-        <div>Presets: {presets.map((preset) => <button key={preset.label} type='button' onClick={() => addPreset(preset)}>{preset.label}</button>)}</div>
+        <Presets>
+          <span>Presets</span>
+          {presets.map((preset) => (
+            <button key={preset.label} type='button' disabled={dependencies.some(({ url }) => url === preset.url)} onClick={() => addPreset(preset)}>{preset.label}</button>
+          ))}
+        </Presets>
       </Content>
     </Panel>
   );

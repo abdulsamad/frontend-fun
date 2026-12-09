@@ -1,5 +1,7 @@
 import styled from 'styled-components';
 
+import { canHover, coarsePointer } from '../../styles/interaction';
+
 export const PreviewViewport = styled.div<{ $constrained: boolean }>`
   display: flex;
   flex: 1;
@@ -7,7 +9,7 @@ export const PreviewViewport = styled.div<{ $constrained: boolean }>`
   min-block-size: 0;
   overflow: auto;
   padding: ${({ $constrained }) => ($constrained ? '14px' : '0')};
-  background: ${({ $constrained }) => ($constrained ? '#252526' : '#fff')};
+  background: ${({ $constrained }) => ($constrained ? 'var(--workbench-canvas)' : '#fff')};
 `;
 
 export const PreviewFrame = styled.iframe<{ $deviceWidth?: number }>`
@@ -16,7 +18,7 @@ export const PreviewFrame = styled.iframe<{ $deviceWidth?: number }>`
   block-size: 100%;
   inline-size: ${({ $deviceWidth }) => ($deviceWidth ? `${$deviceWidth}px` : '100%')};
   min-block-size: 0;
-  border: ${({ $deviceWidth }) => ($deviceWidth ? '1px solid #4b4b4b' : '0')};
+  border: ${({ $deviceWidth }) => ($deviceWidth ? '1px solid var(--workbench-control-border)' : '0')};
   background: #fff;
   box-shadow: ${({ $deviceWidth }) => ($deviceWidth ? '0 8px 24px rgba(0, 0, 0, 0.28)' : 'none')};
 `;
@@ -50,6 +52,11 @@ export const DevtoolsResizeHandle = styled.div<{ $collapsed: boolean }>`
 
   &:hover::after, &:focus-visible::after { background: var(--workbench-focus); }
   &:focus-visible { outline: 1px solid var(--workbench-focus); outline-offset: -1px; }
+
+  ${coarsePointer} {
+    flex-basis: 16px;
+    &::after { margin-block-start: 7px; }
+  }
 `;
 
 export const DevtoolsHeader = styled.header`
@@ -99,7 +106,11 @@ export const DevtoolsClear = styled.button`
   cursor: pointer;
   font-size: 0.6875rem;
 
-  &:hover { background: var(--workbench-hover); color: var(--workbench-text); }
+  ${canHover} {
+    &:hover { background: var(--workbench-hover); color: var(--workbench-text); }
+  }
+
+  ${coarsePointer} { min-inline-size: 44px; }
 `;
 
 export const DevtoolsToggle = styled.button<{ $collapsed: boolean }>`
@@ -115,7 +126,13 @@ export const DevtoolsToggle = styled.button<{ $collapsed: boolean }>`
   cursor: pointer;
 
   svg { transform: rotate(${({ $collapsed }) => ($collapsed ? '180deg' : '0deg')}); }
-  &:hover { background: var(--workbench-hover); color: var(--workbench-text); }
+
+  ${canHover} {
+    &:hover { background: var(--workbench-hover); color: var(--workbench-text); }
+  }
+
+  ${coarsePointer} { inline-size: 36px; }
+
   &:focus-visible { outline: 1px solid var(--workbench-focus); outline-offset: -2px; }
 `;
 
@@ -220,7 +237,7 @@ export const ErrorRow = styled.li`
   overflow-wrap: anywhere;
 
   strong { margin-inline-end: 7px; color: #f48771; }
-  small { display: block; margin-block-start: 3px; color: var(--workbench-muted); }
+  small { display: block; margin-block-start: 3px; color: var(--workbench-muted); font-size: 0.6875rem; }
 `;
 
 export const PreviewErrorBanner = styled.div`

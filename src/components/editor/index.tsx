@@ -11,12 +11,22 @@ import {
   selectProjectFileAtom,
   updateActiveFileAtom,
 } from '../../state/projectAtoms';
-import { workbenchSettingsAtom } from '../../state/settings';
+import { WorkbenchTheme, workbenchSettingsAtom } from '../../state/settings';
 import AddLanguageLogo from '../../utils/AddLanguageLogo';
 import Icon from '../Icon';
 import EditorGroup, { Breadcrumbs, EditorSurface, EmptyEditorHint, StatusBar, StatusGroup } from './Editor';
 import { ActionButton, CloseButton, EditorActions, EditorTabs, Tab, TabButton, TabList } from './Nav';
 import { customTheme, oneDarkProTheme, oneDarkTheme } from './themes';
+
+const MONACO_THEMES: Record<WorkbenchTheme, string> = {
+  'vscode-dark': 'frontend-fun-dark',
+  'one-dark': 'frontend-fun-one-dark',
+  'one-dark-pro': 'frontend-fun-one-dark-pro',
+  'high-contrast': 'hc-black',
+};
+
+// Read once: Monaco takes it as an option, outside the CSS media query.
+const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const Editor = () => {
   const activeFile = useAtomValue(activeFileAtom);
@@ -80,7 +90,11 @@ const Editor = () => {
 
   return (
     <EditorGroup id='editor' aria-label='Code editor'>
-      <EditorTabs aria-label='Open files'>
+      <EditorTabs
+        aria-label='Open files'
+        onWheel={(event) => {
+          if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) event.currentTarget.scrollLeft += event.deltaY;
+        }}>
         <TabList>
           {openFiles.map((filename, index) => {
             const file = files.find((candidate) => candidate.name === filename);
@@ -91,6 +105,7 @@ const Editor = () => {
                 <TabButton
                   id={`editor-tab-${file.name}`}
                   type='button'
+                  title={file.name}
                   aria-current={active ? 'page' : undefined}
                   onKeyDown={(event) => handleTabKeyDown(event, index, file.name)}
                   onClick={() => !active && selectFile(file.name)}>
@@ -126,7 +141,7 @@ const Editor = () => {
       <EditorSurface>
         {isEditorReady && !activeFile.value && <EmptyEditorHint>Start writing in {activeFile.name}</EmptyEditorHint>}
         <MonacoEditor
-          theme={settings.theme === 'one-dark-pro' ? 'frontend-fun-one-dark-pro' : settings.theme === 'one-dark' ? 'frontend-fun-one-dark' : 'frontend-fun-dark'}
+          theme={MONACO_THEMES[settings.theme]}
           language={activeFile.language}
           value={activeFile.value}
           path={activeFile.name}
@@ -146,7 +161,7 @@ const Editor = () => {
             fontLigatures: true,
             formatOnPaste: true,
             wordWrap: settings.wordWrap ? 'on' : 'off',
-            smoothScrolling: true,
+            smoothScrolling: !prefersReducedMotion,
             scrollBeyondLastLine: false,
             padding: { top: 8 },
             renderLineHighlight: 'all',

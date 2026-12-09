@@ -1,5 +1,7 @@
 import styled from 'styled-components';
 
+import { canHover } from './interaction';
+
 const GlobalContainer = styled.main`
   block-size: 100%;
   inline-size: 100dvw;
@@ -16,7 +18,7 @@ const GlobalContainer = styled.main`
 
 export const WorkbenchFrame = styled.div`
   display: grid;
-  grid-template-rows: 36px minmax(0, 1fr);
+  grid-template-rows: var(--top-bar-height) minmax(0, 1fr);
   block-size: 100dvh;
   inline-size: 100dvw;
   min-inline-size: 0;
@@ -32,6 +34,8 @@ export const WorkbenchTopBar = styled.header`
   padding-inline: 8px;
   border-block-end: 1px solid var(--workbench-border);
   background: var(--workbench-elevated);
+
+  @media (max-width: 360px) { padding-inline: 4px; }
 `;
 
 export const TopBarBrand = styled.span`
@@ -108,9 +112,11 @@ export const CompactViewButton = styled.button<{ $active: boolean }>`
   letter-spacing: 0.04em;
   font-size: 0.6875rem;
 
-  &:hover {
-    color: var(--workbench-text);
-    background: var(--workbench-hover);
+  ${canHover} {
+    &:hover {
+      color: var(--workbench-text);
+      background: ${({ $active }) => ($active ? 'var(--workbench-editor)' : 'var(--workbench-hover)')};
+    }
   }
 `;
 

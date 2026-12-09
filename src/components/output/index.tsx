@@ -159,7 +159,8 @@ const previewSessionReducer = (state: PreviewSession, action: PreviewSessionActi
   }
 };
 
-const Preview = () => {
+// Embeds start with the console collapsed so the page gets the space.
+const Preview = ({ defaultDevtoolsCollapsed = false }: { defaultDevtoolsCollapsed?: boolean }) => {
   const filesData = useAtomValue(projectFilesAtom);
   const dependencies = useAtomValue(projectDependenciesAtom);
   const revision = useAtomValue(previewRevisionAtom);
@@ -170,7 +171,7 @@ const Preview = () => {
   // style origins shape the document's Content Security Policy.
   const [documentBundle, setDocumentBundle] = useState(bundle);
   const [activeDevtoolsView, setActiveDevtoolsView] = useState<DevtoolsView>('console');
-  const [isDevtoolsCollapsed, setIsDevtoolsCollapsed] = useState(false);
+  const [isDevtoolsCollapsed, setIsDevtoolsCollapsed] = useState(defaultDevtoolsCollapsed);
   const [devtoolsHeight, setDevtoolsHeight] = useState(190);
   const [previewDevice, setPreviewDevice] = useState<PreviewDevice>('desktop');
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -299,14 +300,14 @@ const Preview = () => {
       <PreviewToolbar>
         <PreviewLabel>Preview</PreviewLabel>
         <PreviewAddressBar>
-          <span>localhost / preview</span>
-          {documentBundle.modules && (
-            <PreviewModeBadge title='A JavaScript file uses import or export, so every JS file runs as an ES module with its own scope. Assign window.fn = fn to call a function from an inline HTML handler.'>
-              ES modules
-            </PreviewModeBadge>
-          )}
+          <span title='localhost / preview'>localhost / preview</span>
         </PreviewAddressBar>
         <PreviewActions>
+          {documentBundle.modules && (
+            <PreviewModeBadge title='Running as ES modules: a JavaScript file uses import or export, so every JS file runs as a module with its own scope. Assign window.fn = fn to call a function from an inline HTML handler.'>
+              ESM
+            </PreviewModeBadge>
+          )}
           <PreviewControlGroup role='group' aria-label='Preview device'>
             {previewDevices.map((device) => (
               <PreviewControlButton
@@ -412,7 +413,7 @@ const Preview = () => {
               <NetworkRow key={entry.id} title={entry.message || entry.url}>
                 <strong>{entry.method}</strong>
                 <code>{entry.url}</code>
-                <span data-state={entry.state}>{entry.status || (entry.state === 'pending' ? '...' : 'failed')}</span>
+                <span data-state={entry.state}>{entry.status || (entry.state === 'pending' ? '...' : entry.state === 'success' ? 'loaded' : 'failed')}</span>
                 <span>{entry.duration === undefined ? '-' : `${entry.duration} ms`}</span>
               </NetworkRow>
             ))}</ul>

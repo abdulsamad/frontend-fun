@@ -5,6 +5,7 @@ import styled from 'styled-components';
 import { projectDependenciesAtom, projectNameAtom, replaceProjectFilesAtom } from '../../state/projectAtoms';
 import { fetchRemoteProject, projectShareUrl, readProjectIdFromUrl, RemoteProject } from '../../state/remoteProject';
 import { PaneLoading } from '../../styles/GlobalContainer';
+import { canHover } from '../../styles/interaction';
 
 const Editor = lazy(() => import('../editor'));
 const PreviewPane = lazy(() => import('../output'));
@@ -60,9 +61,12 @@ const headerControl = `
   font: inherit;
   font-size: 0.75rem;
   text-decoration: none;
-  transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out);
+  transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out), transform 100ms var(--ease-out);
 
-  &:hover { background: var(--workbench-hover); color: var(--workbench-text); }
+  ${canHover} {
+    &:hover { background: var(--workbench-hover); color: var(--workbench-text); }
+  }
+
   &:focus-visible { outline: 1px solid var(--workbench-focus); outline-offset: 1px; }
 `;
 
@@ -77,12 +81,17 @@ const EmbedActions = styled.div`
   margin-inline-start: auto;
 `;
 
+// Press feedback for the discrete actions only, not the view tabs.
+const pressable = '&:active { transform: scale(0.97); }';
+
 const EmbedButton = styled.button`
   ${headerControl}
+  ${pressable}
 `;
 
 const EmbedLink = styled.a`
   ${headerControl}
+  ${pressable}
   border-color: var(--workbench-border);
   color: var(--workbench-text);
 
@@ -210,7 +219,7 @@ const EmbedWorkbench = () => {
             <Suspense fallback={<PaneLoading role='status'>Loading editor...</PaneLoading>}><Editor /></Suspense>
           </section>
           <section id='embed-preview' data-active={view === 'preview'} aria-label='Preview'>
-            <Suspense fallback={<PaneLoading role='status'>Loading preview...</PaneLoading>}><PreviewPane /></Suspense>
+            <Suspense fallback={<PaneLoading role='status'>Loading preview...</PaneLoading>}><PreviewPane defaultDevtoolsCollapsed /></Suspense>
           </section>
         </EmbedBody>
       ) : (

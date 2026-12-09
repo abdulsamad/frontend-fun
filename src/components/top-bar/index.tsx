@@ -1,4 +1,4 @@
-import { FormEvent, MouseEvent, useEffect, useReducer, useRef, useState } from 'react';
+import { FormEvent, MouseEvent, useReducer, useRef, useState } from 'react';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { toast } from 'react-toastify';
 import styled from 'styled-components';
@@ -23,10 +23,12 @@ import { PROJECT_TEMPLATES, ProjectTemplate } from '../../state/templates';
 import { defaultWorkbenchSettings, FONT_SIZES, WORKBENCH_THEMES, workbenchSettingsAtom } from '../../state/settings';
 import { createZipBlob } from '../../utils/createZip';
 import { WorkbenchTopBar } from '../../styles/GlobalContainer';
-import { PopoverDetails, PopoverPanel } from '../../styles/Popover';
+import { canHover, coarsePointer, pressFeedback } from '../../styles/interaction';
+import { CompactMenuLabels, PopoverDetails, PopoverPanel } from '../../styles/Popover';
 import Dependencies from '../dependencies';
 import Icon from '../Icon';
-import { DialogActions, DialogButton, DialogError, WorkbenchDialog } from '../sidebar/Files';
+import { DialogActions, DialogButton, DialogError, whenDialogHidden, WorkbenchDialog } from '../sidebar/Files';
+import usePopoverDismiss from '../usePopoverDismiss';
 
 const Identity = styled.div`
   display: flex;
@@ -59,12 +61,16 @@ const ProjectNameButton = styled.button`
   text-overflow: ellipsis;
   white-space: nowrap;
 
-  &:hover { border-color: var(--workbench-border); background: var(--workbench-hover); }
+  ${canHover} {
+    &:hover { border-color: var(--workbench-border); background: var(--workbench-hover); }
+  }
 
   @media (max-width: 560px) {
     max-inline-size: 18vw;
     padding-inline: 3px;
   }
+
+  ${coarsePointer} { min-block-size: 36px; }
 `;
 
 const Controls = styled.div`
@@ -73,18 +79,17 @@ const Controls = styled.div`
   flex-shrink: 0;
   gap: 2px;
   min-inline-size: 0;
-
-  @media (max-width: 430px) {
-    > details { display: none; }
-  }
 `;
 
 const Menu = styled(PopoverDetails)`
+  ${CompactMenuLabels}
+
   > summary {
     box-sizing: border-box;
     display: flex;
     align-items: center;
     justify-content: center;
+    min-inline-size: 28px;
     block-size: 28px;
     padding-inline: 9px;
     border-radius: 3px;
@@ -97,14 +102,17 @@ const Menu = styled(PopoverDetails)`
   }
 
   > summary::-webkit-details-marker { display: none; }
-  > summary:hover { background: var(--workbench-hover); color: var(--workbench-text); }
 
-  .compact-label { display: none; }
+  ${canHover} {
+    > summary:hover { background: var(--workbench-hover); color: var(--workbench-text); }
+  }
 
   @media (max-width: 560px) {
-    > summary { padding-inline: 4px; font-size: 0.6875rem; }
-    .full-label { display: none; }
-    .compact-label { display: inline; }
+    > summary { padding-inline: 6px; }
+  }
+
+  ${coarsePointer} {
+    > summary { min-inline-size: 36px; block-size: 36px; }
   }
 `;
 
@@ -164,27 +172,44 @@ const SettingsPanel = styled(PopoverPanel).attrs({ $origin: 'top right' })`
   }
 
   select { max-inline-size: 120px; }
+
+  /* On phones the panel spans the screen instead of hanging off the trigger. */
+  @media (max-width: 560px) {
+    position: fixed;
+    inset-block-start: calc(var(--top-bar-height) + 2px);
+    inset-inline: 8px;
+    inline-size: auto;
+  }
 `;
 
 const ShareButton = styled.button`
+  /* Wide enough for "Saving..." so the top bar does not shift during a save. */
+  min-inline-size: 82px;
   min-block-size: 28px;
   margin-inline-start: 6px;
   padding-inline: 14px;
   border: 1px solid color-mix(in srgb, var(--workbench-focus), #000 18%);
   border-radius: 3px;
   background: var(--workbench-focus);
-  color: #fff;
+  color: var(--workbench-on-accent);
   cursor: pointer;
   font-size: 0.75rem;
   font-weight: 600;
+  ${pressFeedback}
 
-  &:hover:not(:disabled) { filter: brightness(1.12); }
+  ${canHover} {
+    &:hover:not(:disabled) { filter: brightness(1.12); }
+  }
+
   &:disabled { opacity: 0.65; cursor: progress; }
 
   @media (max-width: 560px) {
+    min-inline-size: 60px;
     margin-inline-start: 2px;
     padding-inline: 6px;
   }
+
+  ${coarsePointer} { min-block-size: 36px; }
 `;
 
 const ResetButton = styled.button`
@@ -198,13 +223,18 @@ const ResetButton = styled.button`
   cursor: pointer;
   font-size: 0.75rem;
   font-weight: 500;
+  ${pressFeedback}
 
-  &:hover { background: color-mix(in srgb, var(--workbench-danger), transparent 88%); }
+  ${canHover} {
+    &:hover { background: color-mix(in srgb, var(--workbench-danger), transparent 88%); }
+  }
 
   @media (max-width: 560px) {
     margin-inline-start: 2px;
     padding-inline: 5px;
   }
+
+  ${coarsePointer} { min-block-size: 36px; }
 `;
 
 const ProjectList = styled.ul`
@@ -293,7 +323,7 @@ type DialogAction =
   | { type: 'open'; dialog: Dialog }
   | { type: 'change'; value: string }
   | { type: 'fail'; error: string }
-  | { type: 'close' };
+  | { type: 'hidden' };
 
 // One reducer owns which dialog is open and its form state.
 const dialogReducer = (dialog: Dialog | null, action: DialogAction): Dialog | null => {
@@ -304,7 +334,7 @@ const dialogReducer = (dialog: Dialog | null, action: DialogAction): Dialog | nu
       return dialog && 'value' in dialog ? { ...dialog, value: action.value } : dialog;
     case 'fail':
       return dialog && 'error' in dialog ? { ...dialog, error: action.error } : dialog;
-    case 'close':
+    case 'hidden':
       return null;
   }
 };
@@ -373,20 +403,16 @@ const TopBar = () => {
   const menuRef = useRef<HTMLDetailsElement>(null);
   const settingsMenuRef = useRef<HTMLDetailsElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
+  // Where focus goes when the dialog closes. A menu item is hidden by then,
+  // so dialogs opened from a menu return focus to the menu's summary.
+  const returnFocusRef = useRef<HTMLElement | null>(null);
   const [dialog, dispatchDialog] = useReducer(dialogReducer, null);
   const [isSaving, setIsSaving] = useState(false);
   const [isOpening, setIsOpening] = useState(false);
   const saveInFlight = useRef(false);
 
-  useEffect(() => {
-    const closeMenusOnOutsideClick = (event: PointerEvent) => {
-      const target = event.target as Node;
-      if (menuRef.current && !menuRef.current.contains(target)) menuRef.current.open = false;
-      if (settingsMenuRef.current && !settingsMenuRef.current.contains(target)) settingsMenuRef.current.open = false;
-    };
-    document.addEventListener('pointerdown', closeMenusOnOutsideClick);
-    return () => document.removeEventListener('pointerdown', closeMenusOnOutsideClick);
-  }, []);
+  usePopoverDismiss(menuRef);
+  usePopoverDismiss(settingsMenuRef);
 
   const closeMenu = () => {
     if (menuRef.current) menuRef.current.open = false;
@@ -395,15 +421,18 @@ const TopBar = () => {
 
   // Switching dialogs swaps the content of the one <dialog> element.
   const openDialog = (next: Dialog) => {
+    if (!dialogRef.current?.open) {
+      const active = document.activeElement;
+      const menu = [menuRef.current, settingsMenuRef.current].find((details) => details?.contains(active));
+      returnFocusRef.current = menu?.querySelector('summary') ?? (active instanceof HTMLElement ? active : null);
+    }
     closeMenu();
     dispatchDialog({ type: 'open', dialog: next });
     if (!dialogRef.current?.open) dialogRef.current?.showModal();
   };
 
-  const closeDialog = () => {
-    dialogRef.current?.close();
-    dispatchDialog({ type: 'close' });
-  };
+  // The content stays while the dialog fades out; whenDialogHidden clears it.
+  const closeDialog = () => dialogRef.current?.close();
 
   const openProjectDialog = () => {
     openDialog({ kind: 'open-project', value: '', error: '' });
@@ -561,7 +590,7 @@ const TopBar = () => {
           <Brand>Frontend Fun</Brand>
           <ProjectNameButton type='button' title='Rename project' onClick={() => openDialog({ kind: 'rename-project', value: projectName, error: '' })}>{projectName}</ProjectNameButton>
           <Menu ref={menuRef}>
-            <summary><span className='full-label'>Project</span><span className='compact-label'>Proj</span></summary>
+            <summary>Project</summary>
             <ProjectMenuPanel>
               <button type='button' onClick={() => openDialog({ kind: 'new-project' })}>New project...</button>
               <button type='button' onClick={openProjectDialog}>Open project...</button>
@@ -579,7 +608,7 @@ const TopBar = () => {
         <Controls>
           <Dependencies />
           <Menu ref={settingsMenuRef}>
-            <summary><span className='full-label'>Settings</span><span className='compact-label'>Set</span></summary>
+            <summary title='Settings'><span className='full-label'>Settings</span><span className='compact-label'><Icon name='settings' size={16} /></span></summary>
             <SettingsPanel>
               <label>Theme<select value={settings.theme} onChange={(event) => setSettings((current) => ({ ...current, theme: event.target.value as typeof current.theme }))}>
                 {WORKBENCH_THEMES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
@@ -598,7 +627,11 @@ const TopBar = () => {
         </Controls>
       </WorkbenchTopBar>
 
-      <WorkbenchDialog ref={dialogRef} onCancel={closeDialog} onClick={closeDialogOnBackdrop} onClose={() => dispatchDialog({ type: 'close' })}>
+      <WorkbenchDialog
+        ref={dialogRef}
+        onClick={closeDialogOnBackdrop}
+        onClose={() => returnFocusRef.current?.focus()}
+        {...whenDialogHidden(() => dispatchDialog({ type: 'hidden' }))}>
         {dialog?.kind === 'new-project' && (
           <form method='dialog'>
             <h2>New project</h2>

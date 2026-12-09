@@ -1,4 +1,4 @@
-import styled from 'styled-components';
+import styled, { css } from 'styled-components';
 
 export const PopoverDetails = styled.details`
   position: relative;
@@ -51,5 +51,24 @@ export const PopoverPanel = styled.div<{ $origin: 'top left' | 'top right' }>`
         transform: none;
       }
     }
+  }
+`;
+
+// Menus show a short label or icon on phones. The full label stays in the
+// accessibility tree, so the summary keeps its name.
+export const CompactMenuLabels = css`
+  .compact-label { display: none; }
+
+  @media (max-width: 560px) {
+    .full-label {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    .compact-label { display: inline-flex; }
   }
 `;

@@ -1,4 +1,7 @@
+import { TransitionEvent } from 'react';
 import styled from 'styled-components';
+
+import { canHover, pressFeedback } from '../../styles/interaction';
 
 export const ExplorerHeader = styled.header`
   display: flex;
@@ -27,9 +30,10 @@ export const NewFileButton = styled.button`
   color: var(--workbench-text);
   cursor: pointer;
   font-size: 0.75rem;
+  ${pressFeedback}
 
-  &:hover:not(:disabled) {
-    background: var(--workbench-hover);
+  ${canHover} {
+    &:hover:not(:disabled) { background: var(--workbench-hover); }
   }
 
   &:disabled {
@@ -75,16 +79,15 @@ export const FileRow = styled.li<{ $active?: boolean }>`
   padding-inline-start: 13px;
   background: ${({ $active }) => ($active ? 'var(--workbench-selected)' : 'transparent')};
 
-  &:hover {
-    background: ${({ $active }) => ($active ? 'var(--workbench-selected)' : 'var(--workbench-hover)')};
-  }
+  /* File actions show on hover or focus where hover exists, and always on touch. */
+  ${canHover} {
+    &:hover {
+      background: ${({ $active }) => ($active ? 'var(--workbench-selected)' : 'var(--workbench-hover)')};
+    }
 
-  &:not(:hover):not(:focus-within) > div {
-    opacity: 0;
-  }
-
-  @media (max-width: 959px) {
-    > div { opacity: 1 !important; }
+    &:not(:hover):not(:focus-within) > div {
+      opacity: 0;
+    }
   }
 `;
 
@@ -126,9 +129,11 @@ export const FileActionButton = styled.button`
   color: var(--workbench-muted);
   cursor: pointer;
 
-  &:hover {
-    background: #3c3c3c;
-    color: var(--workbench-text);
+  ${canHover} {
+    &:hover {
+      background: var(--workbench-selected);
+      color: var(--workbench-text);
+    }
   }
 `;
 
@@ -159,8 +164,8 @@ export const EmptyState = styled.div`
 export const WorkbenchDialog = styled.dialog`
   inline-size: min(430px, calc(100vw - 32px));
   padding: 0;
-  border: 1px solid #454545;
-  border-radius: 3px;
+  border: 1px solid var(--workbench-control-border);
+  border-radius: 4px;
   background: var(--workbench-elevated);
   color: var(--workbench-text);
   box-shadow: 0 16px 48px rgb(0 0 0 / 55%);
@@ -232,8 +237,8 @@ export const WorkbenchDialog = styled.dialog`
   input {
     min-block-size: 30px;
     padding-inline: 8px;
-    border: 1px solid #3c3c3c;
-    border-radius: 2px;
+    border: 1px solid var(--workbench-control-border);
+    border-radius: 3px;
     background: var(--workbench-editor);
     color: var(--workbench-text);
 
@@ -264,6 +269,19 @@ export const WorkbenchDialog = styled.dialog`
   }
 `;
 
+// A closing dialog keeps its content while it fades out, so it does not
+// collapse mid-transition. Clear the content once the fade has finished.
+// Chrome reports the end as transitioncancel, because display switches to
+// none at that moment, so both events count. A dialog reopened mid-fade is
+// open again by then and keeps its content. React passes transitioncancel
+// as a plain synthetic event, so propertyName comes from the native event.
+export const whenDialogHidden = (clear: () => void) => {
+  const handle = (event: TransitionEvent<HTMLDialogElement>) => {
+    if (event.target === event.currentTarget && event.nativeEvent.propertyName === 'opacity' && !event.currentTarget.open) clear();
+  };
+  return { onTransitionEnd: handle, onTransitionCancel: handle };
+};
+
 export const DialogError = styled.p`
   color: var(--workbench-danger) !important;
 `;
@@ -277,14 +295,15 @@ export const DialogActions = styled.div`
 export const DialogButton = styled.button<{ $primary?: boolean; $danger?: boolean }>`
   min-block-size: 30px;
   padding-inline: 14px;
-  border: 1px solid ${({ $primary, $danger }) => ($primary || $danger ? 'transparent' : '#454545')};
-  border-radius: 2px;
-  background: ${({ $primary, $danger }) => ($danger ? '#a1260d' : $primary ? 'var(--workbench-focus)' : '#313131')};
-  color: #fff;
+  border: 1px solid ${({ $primary, $danger }) => ($primary || $danger ? 'transparent' : 'var(--workbench-control-border)')};
+  border-radius: 3px;
+  background: ${({ $primary, $danger }) => ($danger ? '#a1260d' : $primary ? 'var(--workbench-focus)' : 'var(--workbench-hover)')};
+  color: ${({ $primary, $danger }) => ($danger ? '#fff' : $primary ? 'var(--workbench-on-accent)' : 'var(--workbench-text)')};
   cursor: pointer;
+  ${pressFeedback}
 
-  &:hover:not(:disabled) {
-    filter: brightness(1.12);
+  ${canHover} {
+    &:hover:not(:disabled) { filter: brightness(1.12); }
   }
 
   &:disabled {

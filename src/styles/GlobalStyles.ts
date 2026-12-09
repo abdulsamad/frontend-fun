@@ -22,6 +22,11 @@ const GlobalStyle = createGlobalStyle`
     --workbench-focus: #0078d4;
     --workbench-danger: #f14c4c;
     --workbench-success: #4ec9b0;
+    /* Text on a --workbench-focus background, such as primary buttons. */
+    --workbench-on-accent: #fff;
+    /* Borders of inputs and bordered controls, tinted by each theme. */
+    --workbench-control-border: color-mix(in srgb, var(--workbench-text) 22%, transparent);
+    --top-bar-height: 36px;
     --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
     --font-interface: 'Segoe WPC', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-code: 'Fira Code', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
@@ -35,10 +40,11 @@ const GlobalStyle = createGlobalStyle`
     --workbench-selected: #3e4451;
     --workbench-border: #181a1f;
     --workbench-text: #abb2bf;
-    --workbench-muted: #7f848e;
+    --workbench-muted: #9da5b4;
     --workbench-focus: #61afef;
     --workbench-danger: #e06c75;
     --workbench-success: #98c379;
+    --workbench-on-accent: #1b1f23;
   }
 
   [data-theme='one-dark-pro'] {
@@ -49,10 +55,11 @@ const GlobalStyle = createGlobalStyle`
     --workbench-selected: #3e4451;
     --workbench-border: #101216;
     --workbench-text: #dcdfe4;
-    --workbench-muted: #7f848e;
+    --workbench-muted: #9da5b4;
     --workbench-focus: #61afef;
     --workbench-danger: #e06c75;
     --workbench-success: #98c379;
+    --workbench-on-accent: #1b1f23;
   }
 
   [data-theme='high-contrast'] {
@@ -67,6 +74,13 @@ const GlobalStyle = createGlobalStyle`
     --workbench-focus: #fff;
     --workbench-danger: #ff8080;
     --workbench-success: #7fff7f;
+    --workbench-on-accent: #000;
+    --workbench-control-border: #777;
+  }
+
+  /* A taller top bar on touch screens gives its controls larger hit targets. */
+  @media (pointer: coarse) {
+    :root { --top-bar-height: 44px; }
   }
 
   html,
@@ -126,20 +140,33 @@ const GlobalStyle = createGlobalStyle`
     background: var(--workbench-canvas);
   }
 
+  /* Toastify reads these variables, so theming them works no matter which
+     stylesheet loads last. */
+  .Toastify {
+    --toastify-color-dark: var(--workbench-elevated);
+    --toastify-text-color-dark: var(--workbench-text);
+    --toastify-color-success: var(--workbench-success);
+    --toastify-color-error: var(--workbench-danger);
+    --toastify-color-progress-dark: var(--workbench-focus);
+    --toastify-toast-bd-radius: 4px;
+    --toastify-toast-min-height: 44px;
+    --toastify-toast-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+    --toastify-font-family: var(--font-interface);
+  }
+
+  .Toastify .Toastify--animate {
+    animation-duration: 200ms;
+    animation-timing-function: var(--ease-out);
+  }
+
   .Toastify__toast-container {
     width: min(360px, calc(100vw - 24px));
   }
 
   .Toastify__toast {
-    min-height: 44px;
     align-items: center;
     gap: 8px;
     border: 1px solid var(--workbench-border);
-    border-radius: 2px;
-    background: var(--workbench-elevated);
-    color: var(--workbench-text);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
-    font-family: var(--font-interface);
     font-size: 0.8125rem;
   }
 
@@ -167,7 +194,9 @@ const GlobalStyle = createGlobalStyle`
     gap: 8px;
   }
 
-  .Toastify__close-button {
+  .Toastify .Toastify__close-button {
+    align-self: center;
+    padding: 5px;
     color: var(--workbench-text);
   }
 

@@ -13,6 +13,9 @@ import Icon from '../Icon';
 import TerminalShell, { TerminalAction, TerminalHeader, TerminalViewport } from './Terminal';
 import commandOutputs from './commands';
 
+// Read once: xterm takes it as an option, outside the CSS media query.
+const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 const Terminal = () => {
   const filesList = useAtomValue(projectFileNamesAtom);
   const projectFiles = useAtomValue(projectFilesAtom);
@@ -40,8 +43,10 @@ const Terminal = () => {
   useEffect(() => {
     if (!terminalElementRef.current || !viewportRef.current) return;
     const terminal = new XTermTerminal({
+      // A transparent canvas lets the themed pane background show through.
+      allowTransparency: true,
       theme: {
-        background: '#1F1F1F',
+        background: 'rgba(0, 0, 0, 0)',
         cursor: '#AEAFAD',
         foreground: '#CCCCCC',
         selectionBackground: '#264F78',
@@ -49,7 +54,7 @@ const Terminal = () => {
       fontFamily: "'Fira Code', 'SFMono-Regular', Consolas, monospace",
       fontSize: 13,
       lineHeight: 1.2,
-      cursorBlink: true,
+      cursorBlink: !prefersReducedMotion,
     });
     xTermRef.current = terminal;
     terminal.loadAddon(fitAddon);

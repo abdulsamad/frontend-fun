@@ -1,5 +1,7 @@
 import styled from 'styled-components';
 
+import { canHover, pressFeedback } from '../../styles/interaction';
+
 export const EditorTabs = styled.nav`
   display: flex;
   min-block-size: 35px;
@@ -7,6 +9,11 @@ export const EditorTabs = styled.nav`
   overflow-y: hidden;
   border-block-end: 1px solid var(--workbench-border);
   background: var(--workbench-canvas);
+  /* A visible scrollbar would grow the strip and push the editor down.
+     The wheel handler and focusTab keep every tab reachable. */
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar { display: none; }
 `;
 
 export const TabList = styled.div`
@@ -16,7 +23,7 @@ export const TabList = styled.div`
 
 export const Tab = styled.div<{ $active?: boolean }>`
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 28px;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   min-inline-size: 118px;
   max-inline-size: 220px;
@@ -25,9 +32,14 @@ export const Tab = styled.div<{ $active?: boolean }>`
   background: ${({ $active }) => ($active ? 'var(--workbench-editor)' : 'var(--workbench-canvas)')};
   color: ${({ $active }) => ($active ? 'var(--workbench-text)' : 'var(--workbench-muted)')};
 
-  &:hover {
-    background: ${({ $active }) => ($active ? 'var(--workbench-editor)' : 'var(--workbench-hover)')};
+  ${canHover} {
+    &:hover {
+      background: ${({ $active }) => ($active ? 'var(--workbench-editor)' : 'var(--workbench-hover)')};
+    }
   }
+
+  /* Tabs without a close button (index.html) use the space for the name. */
+  > button:only-child { padding-inline-end: 10px; }
 `;
 
 export const TabButton = styled.button`
@@ -61,9 +73,13 @@ export const CloseButton = styled.button`
   color: inherit;
   cursor: pointer;
 
-  &:hover:not(:disabled) {
-    background: #3c3c3c;
-    color: #fff;
+  margin-inline-end: 4px;
+
+  ${canHover} {
+    &:hover:not(:disabled) {
+      background: var(--workbench-selected);
+      color: var(--workbench-text);
+    }
   }
 
   &:disabled {
@@ -96,10 +112,13 @@ export const ActionButton = styled.button<{ $active?: boolean }>`
   background: ${({ $active }) => ($active ? 'var(--workbench-selected)' : 'transparent')};
   color: ${({ $active }) => ($active ? 'var(--workbench-text)' : 'var(--workbench-muted)')};
   cursor: pointer;
+  ${pressFeedback}
 
-  &:hover {
-    background: var(--workbench-hover);
-    color: var(--workbench-text);
+  ${canHover} {
+    &:hover {
+      background: ${({ $active }) => ($active ? 'var(--workbench-selected)' : 'var(--workbench-hover)')};
+      color: var(--workbench-text);
+    }
   }
 
   span {
