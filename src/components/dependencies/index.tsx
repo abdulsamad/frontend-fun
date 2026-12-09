@@ -45,6 +45,8 @@ const Content = styled(PopoverPanel).attrs({ $origin: 'top right' })`
   color: var(--workbench-text);
   font-size: 0.75rem;
 
+  code { font-family: var(--font-code); }
+
   /* On phones the panel spans the screen instead of hanging off the trigger. */
   @media (max-width: 560px) {
     position: fixed;
@@ -169,6 +171,7 @@ const Dependencies = () => {
       <Content>
         <strong>CDN dependencies</strong>
         <small>HTTPS resources load before your project code. External requests follow browser CORS rules.</small>
+        <small>Using ES modules? Import npm packages by name in a JS file, like <code>import confetti from 'canvas-confetti'</code>. They load from esm.sh, no setup needed.</small>
         {dependencies.map((dependency, index) => (
           <DependencyRow key={dependency.id}>
             <input type='checkbox' checked={dependency.enabled} aria-label={`Enable ${dependency.url}`} onChange={() => setDependencies(dependencies.map((current) => current.id === dependency.id ? { ...current, enabled: !current.enabled } : current))} />

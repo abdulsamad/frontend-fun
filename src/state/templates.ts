@@ -146,7 +146,8 @@ button {
   cursor: pointer;
 }
 `),
-    js('script.js', `import confetti from 'canvas-confetti';
+    js('script.js', `// npm packages need no install: import them by name and they load from esm.sh.
+import confetti from 'canvas-confetti';
 import { greet } from './greet.js';
 
 document.getElementById('greeting').textContent = greet('modules');
