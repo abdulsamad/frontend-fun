@@ -1,30 +1,32 @@
-import { FormEvent, MouseEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, MouseEvent, useEffect, useReducer, useRef, useState } from 'react';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { toast } from 'react-toastify';
 import styled from 'styled-components';
 
-import { FilesPayload, FilesResponse, MAX_PROJECT_SIZE } from '../../shared/filesContract';
+import { projectDependenciesAtom, projectFilesAtom, projectNameAtom, renameProjectAtom, resetProjectAtom } from '../../state/projectAtoms';
 import {
-  DEFAULT_PROJECT_NAME,
-  projectDependenciesAtom,
-  projectFilesAtom,
-  projectNameAtom,
-  renameProjectAtom,
-  replaceProjectFilesAtom,
-  resetProjectAtom,
-} from '../../state/projectAtoms';
+  activeProjectIdAtom,
+  blankProject,
+  byMostRecent,
+  createProjectAtom,
+  deleteProjectAtom,
+  hasUnsavedChangesAtom,
+  linkRemoteProjectAtom,
+  openLocalProjectAtom,
+  openRemoteProjectAtom,
+  projectListAtom,
+  projectRemoteAtom,
+  refreshProjectListAtom,
+} from '../../state/projectLibrary';
+import { REMOTE_PROJECT_ID_PATTERN } from '../../state/projectStorage';
+import { projectShareUrl, saveRemoteProject, syncProjectUrl } from '../../state/remoteProject';
 import { defaultWorkbenchSettings, FONT_SIZES, WORKBENCH_THEMES, workbenchSettingsAtom } from '../../state/settings';
-import { isValidProjectName, validateDependencies, validateFiles } from '../../state/validation';
 import { createZipBlob } from '../../utils/createZip';
 import { WorkbenchTopBar } from '../../styles/GlobalContainer';
 import { PopoverDetails, PopoverPanel } from '../../styles/Popover';
 import Dependencies from '../dependencies';
+import Icon from '../Icon';
 import { DialogActions, DialogButton, DialogError, WorkbenchDialog } from '../sidebar/Files';
-
-const PROJECT_ID_PATTERN = /^[a-f0-9]{32}$/i;
-const PROJECT_EDIT_TOKEN_PATTERN = /^[a-f0-9]{64}$/i;
-const PROJECT_EDIT_TOKEN_KEY = 'projectEditToken';
-const API_HEADERS = { Accept: 'application/json', 'X-Frontend-Fun-Request': '1' };
 
 const Identity = styled.div`
   display: flex;
@@ -205,23 +207,93 @@ const ResetButton = styled.button`
   }
 `;
 
-type DialogState = 'rename-project' | 'open-project' | 'reset-project' | null;
+const ProjectList = styled.ul`
+  display: grid;
+  gap: 2px;
+  max-block-size: 260px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
 
-const clearRemoteIdentity = () => {
-  localStorage.removeItem('id');
-  localStorage.removeItem('projectVersion');
-  localStorage.removeItem(PROJECT_EDIT_TOKEN_KEY);
+  li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    border-radius: 3px;
+  }
+
+  li:hover, li:focus-within { background: var(--workbench-hover); }
+
+  button {
+    border: 0;
+    background: transparent;
+    color: var(--workbench-text);
+    cursor: pointer;
+    text-align: start;
+  }
+
+  li > button:first-child {
+    display: grid;
+    gap: 2px;
+    min-inline-size: 0;
+    padding: 7px 9px;
+  }
+
+  li > button:first-child span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  [aria-current='true'] span { font-weight: 600; }
+  small { color: var(--workbench-muted); font-size: 0.6875rem; }
+
+  li > button:last-child {
+    padding: 7px 10px;
+    color: var(--workbench-muted);
+  }
+
+  li > button:last-child:hover { color: var(--workbench-danger); }
+`;
+
+type Dialog =
+  | { kind: 'rename-project'; value: string; error: string }
+  | { kind: 'open-project'; value: string; error: string }
+  | { kind: 'reset-project' }
+  | { kind: 'delete-project'; projectId: string; projectName: string }
+  | { kind: 'discard-changes'; proceed: () => void };
+
+type DialogAction =
+  | { type: 'open'; dialog: Dialog }
+  | { type: 'change'; value: string }
+  | { type: 'fail'; error: string }
+  | { type: 'close' };
+
+// One reducer owns which dialog is open and its form state.
+const dialogReducer = (dialog: Dialog | null, action: DialogAction): Dialog | null => {
+  switch (action.type) {
+    case 'open':
+      return action.dialog;
+    case 'change':
+      return dialog && 'value' in dialog ? { ...dialog, value: action.value } : dialog;
+    case 'fail':
+      return dialog && 'error' in dialog ? { ...dialog, error: action.error } : dialog;
+    case 'close':
+      return null;
+  }
 };
 
-const readApiResponse = async (response: Response) => {
-  const responseText = await response.text();
-  try {
-    return JSON.parse(responseText) as FilesResponse;
-  } catch {
-    throw new Error(response.status === 404 || response.headers.get('Content-Type')?.includes('text/html')
-      ? 'The project API is unavailable. Use the Pages development server for Save and Share.'
-      : `The project service returned an invalid response (${response.status}).`);
-  }
+const errorMessage = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
+
+const relativeTime = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+
+const formatEdited = (timestamp: number) => {
+  const minutes = Math.round((timestamp - Date.now()) / 60_000);
+  if (Math.abs(minutes) < 60) return `Edited ${relativeTime.format(minutes, 'minute')}`;
+  const hours = Math.round(minutes / 60);
+  if (Math.abs(hours) < 24) return `Edited ${relativeTime.format(hours, 'hour')}`;
+  return `Edited ${relativeTime.format(Math.round(hours / 24), 'day')}`;
 };
 
 const copyText = async (value: string) => {
@@ -247,19 +319,6 @@ const copyText = async (value: string) => {
   }
 };
 
-const projectUrl = (id: string) => {
-  const url = new URL(window.location.href);
-  url.searchParams.set('project', id);
-  return url.toString();
-};
-
-const showProjectInUrl = (id: string) => window.history.replaceState({}, '', projectUrl(id));
-
-const clearProjectFromUrl = () => {
-  const url = new URL(window.location.href);
-  url.searchParams.delete('project');
-  window.history.replaceState({}, '', url);
-};
 
 const download = (blob: Blob, filename: string) => {
   const url = URL.createObjectURL(blob);
@@ -270,28 +329,29 @@ const download = (blob: Blob, filename: string) => {
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 };
 
+
 const TopBar = () => {
   const projectName = useAtomValue(projectNameAtom);
+  const projects = useAtomValue(projectListAtom);
+  const activeProjectId = useAtomValue(activeProjectIdAtom);
   const settings = useAtomValue(workbenchSettingsAtom);
   const setSettings = useSetAtom(workbenchSettingsAtom);
   const renameProject = useSetAtom(renameProjectAtom);
-  const replaceFiles = useSetAtom(replaceProjectFilesAtom);
   const resetProject = useSetAtom(resetProjectAtom);
+  const createProject = useSetAtom(createProjectAtom);
+  const openLocalProject = useSetAtom(openLocalProjectAtom);
+  const openRemoteProject = useSetAtom(openRemoteProjectAtom);
+  const deleteProject = useSetAtom(deleteProjectAtom);
+  const linkRemoteProject = useSetAtom(linkRemoteProjectAtom);
+  const refreshProjectList = useSetAtom(refreshProjectListAtom);
   const store = useStore();
   const menuRef = useRef<HTMLDetailsElement>(null);
   const settingsMenuRef = useRef<HTMLDetailsElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const deepLinkLoaded = useRef(false);
-  const [dialogState, setDialogState] = useState<DialogState>(null);
-  const [dialogValue, setDialogValue] = useState('');
-  const [dialogError, setDialogError] = useState('');
+  const [dialog, dispatchDialog] = useReducer(dialogReducer, null);
   const [isSaving, setIsSaving] = useState(false);
   const [isOpening, setIsOpening] = useState(false);
   const saveInFlight = useRef(false);
-
-  useEffect(() => {
-    if (dialogState && !dialogRef.current?.open) dialogRef.current?.showModal();
-  }, [dialogState]);
 
   useEffect(() => {
     const closeMenusOnOutsideClick = (event: PointerEvent) => {
@@ -308,131 +368,70 @@ const TopBar = () => {
     if (settingsMenuRef.current) settingsMenuRef.current.open = false;
   };
 
-  const openDialog = (state: Exclude<DialogState, null>) => {
+  // Switching dialogs swaps the content of the one <dialog> element.
+  const openDialog = (next: Dialog) => {
     closeMenu();
-    setDialogState(state);
-    setDialogError('');
-    setDialogValue(state === 'rename-project' ? projectName : '');
+    dispatchDialog({ type: 'open', dialog: next });
+    if (!dialogRef.current?.open) dialogRef.current?.showModal();
   };
 
   const closeDialog = () => {
     dialogRef.current?.close();
-    setDialogState(null);
-    setDialogError('');
+    dispatchDialog({ type: 'close' });
   };
 
-  const applyRemoteProject = (id: string, data: FilesResponse) => {
-    const files = validateFiles(data.filesData);
-    const dependencies = validateDependencies(data.dependencies);
-    if (!files || !dependencies || !data.version) throw new Error(data.err || 'Project not found.');
-    const currentId = localStorage.getItem('id');
-    const currentEditToken = localStorage.getItem(PROJECT_EDIT_TOKEN_KEY);
-    if (currentId !== id || !PROJECT_EDIT_TOKEN_PATTERN.test(currentEditToken || '')) {
-      localStorage.removeItem(PROJECT_EDIT_TOKEN_KEY);
+  const openProjectDialog = () => {
+    openDialog({ kind: 'open-project', value: '', error: '' });
+    void refreshProjectList();
+  };
+
+  // With auto-save off, replacing the open project would drop its unsaved
+  // changes, so ask first. afterConfirm tells the action the dialog is gone.
+  const replaceOpenProject = (action: (afterConfirm: boolean) => Promise<void>) => {
+    if (!store.get(workbenchSettingsAtom).autoSave && store.get(hasUnsavedChangesAtom)) {
+      openDialog({ kind: 'discard-changes', proceed: () => { closeDialog(); void action(true); } });
+      return;
     }
-    localStorage.setItem('id', id);
-    localStorage.setItem('projectVersion', data.version);
-    replaceFiles(files);
-    store.set(projectDependenciesAtom, dependencies);
-    renameProject(isValidProjectName(data.projectName) ? data.projectName : DEFAULT_PROJECT_NAME);
-    showProjectInUrl(id);
+    void action(false);
   };
 
-  const loadProject = async (id: string) => {
-    const response = await fetch(`/api/getFilesData?id=${encodeURIComponent(id)}`, {
-      headers: API_HEADERS,
-      credentials: 'same-origin',
-      cache: 'no-store',
+  const newProject = () => replaceOpenProject(async () => {
+    closeMenu();
+    try {
+      await createProject(blankProject());
+      toast.success('New project created.');
+    } catch (error) {
+      toast.error(errorMessage(error, 'The project could not be created.'));
+    }
+  });
+
+  const switchProject = (id: string) => {
+    if (id === activeProjectId) {
+      closeDialog();
+      return;
+    }
+    replaceOpenProject(async () => {
+      closeDialog();
+      if (!await openLocalProject(id).catch(() => false)) toast.error('That project could not be opened.');
     });
-    const data = await readApiResponse(response);
-    if (!response.ok) throw new Error(data.err || 'Project not found.');
-    applyRemoteProject(id, data);
   };
-
-  useEffect(() => {
-    if (deepLinkLoaded.current) return;
-    deepLinkLoaded.current = true;
-    const id = new URL(window.location.href).searchParams.get('project');
-    if (!id || !PROJECT_ID_PATTERN.test(id) || id === localStorage.getItem('id')) return;
-    setIsOpening(true);
-    loadProject(id)
-      .then(() => toast.success('Shared project opened.'))
-      .catch((error: unknown) => toast.error(error instanceof Error ? error.message : 'The shared project could not be opened.'))
-      .finally(() => setIsOpening(false));
-  }, []);
 
   const saveProject = async (showConfirmation = true) => {
-    if (saveInFlight.current) return null;
+    const projectId = store.get(activeProjectIdAtom);
+    if (saveInFlight.current || !projectId) return null;
     saveInFlight.current = true;
     setIsSaving(true);
-    let id = localStorage.getItem('id');
-    let version = localStorage.getItem('projectVersion');
-    let editToken = localStorage.getItem(PROJECT_EDIT_TOKEN_KEY);
-    if (id && !PROJECT_ID_PATTERN.test(id)) {
-      clearRemoteIdentity();
-      id = null;
-      version = null;
-      editToken = null;
-    }
-    if (!PROJECT_EDIT_TOKEN_PATTERN.test(editToken || '')) {
-      id = null;
-      version = null;
-      editToken = null;
-    }
-    const filesData = store.get(projectFilesAtom);
-    const dependencies = store.get(projectDependenciesAtom);
-    const currentProjectName = store.get(projectNameAtom);
-    const serialized = JSON.stringify({ filesData, dependencies, projectName: currentProjectName } satisfies FilesPayload);
-    if (new TextEncoder().encode(serialized).byteLength > MAX_PROJECT_SIZE) {
-      toast.error('This project is larger than the 5 MiB remote save limit.');
-      saveInFlight.current = false;
-      setIsSaving(false);
-      return null;
-    }
-
     try {
-      if (id && !version) {
-        const existing = await fetch(`/api/getFilesData?id=${encodeURIComponent(id)}`, {
-          headers: API_HEADERS,
-          credentials: 'same-origin',
-          cache: 'no-store',
-        });
-        const existingData = await readApiResponse(existing);
-        if (!existing.ok || !existingData.version) {
-          clearRemoteIdentity();
-          id = null;
-        } else {
-          version = existingData.version;
-          localStorage.setItem('projectVersion', version);
-        }
-      }
-      const response = await fetch(id ? `/api/saveFilesData?id=${encodeURIComponent(id)}` : '/api/saveFilesData', {
-        method: 'POST',
-        headers: id && version && editToken
-          ? { ...API_HEADERS, 'Content-Type': 'application/json', 'If-Match': version, Authorization: `Bearer ${editToken}` }
-          : { ...API_HEADERS, 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        cache: 'no-store',
-        body: serialized,
-      });
-      const data = await readApiResponse(response);
-      if (!response.ok || !data.id || !data.version) {
-        if (response.status === 409) throw new Error('This project changed elsewhere. Open it again before saving.');
-        throw new Error(data.err || 'The project could not be saved.');
-      }
-      if (!id && !PROJECT_EDIT_TOKEN_PATTERN.test(data.editToken || '')) {
-        throw new Error('The project was saved without a valid ownership token.');
-      }
-      localStorage.setItem('id', data.id);
-      localStorage.setItem('projectVersion', data.version);
-      if (!id) {
-        localStorage.setItem(PROJECT_EDIT_TOKEN_KEY, data.editToken!);
-      }
-      showProjectInUrl(data.id);
+      const remote = await saveRemoteProject({
+        filesData: store.get(projectFilesAtom),
+        dependencies: store.get(projectDependenciesAtom),
+        projectName: store.get(projectNameAtom),
+      }, store.get(projectRemoteAtom));
+      await linkRemoteProject({ projectId, remote });
       if (showConfirmation) toast.success('Project saved.');
-      return data.id;
+      return remote.id;
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'The project could not be saved.');
+      toast.error(errorMessage(error, 'The project could not be saved.'));
       return null;
     } finally {
       saveInFlight.current = false;
@@ -444,10 +443,8 @@ const TopBar = () => {
     closeMenu();
     const id = await saveProject(false);
     if (!id) return;
-    const url = projectUrl(id);
-    showProjectInUrl(id);
     try {
-      if (!await copyText(url)) throw new Error('Clipboard access was denied.');
+      if (!await copyText(projectShareUrl(id))) throw new Error('Clipboard access was denied.');
       toast.success('Share link copied.');
     } catch {
       toast.error('The project was saved. Copy the share link from the address bar.');
@@ -457,38 +454,55 @@ const TopBar = () => {
   const confirmResetProject = (event: FormEvent) => {
     event.preventDefault();
     resetProject();
-    clearRemoteIdentity();
-    clearProjectFromUrl();
+    store.set(projectRemoteAtom, null);
+    syncProjectUrl(null);
     closeDialog();
-    toast.success('Everything reset.');
+    toast.success('Project reset.');
   };
 
   const confirmRenameProject = (event: FormEvent) => {
     event.preventDefault();
-    if (!renameProject(dialogValue)) {
-      setDialogError('Enter a project name between 1 and 60 characters.');
+    if (dialog?.kind !== 'rename-project') return;
+    if (!renameProject(dialog.value)) {
+      dispatchDialog({ type: 'fail', error: 'Enter a project name between 1 and 60 characters.' });
       return;
     }
     closeDialog();
   };
 
-  const confirmOpenProject = async (event: FormEvent) => {
+  const confirmOpenRemoteProject = (event: FormEvent) => {
     event.preventDefault();
-    const id = dialogValue.trim();
-    if (!PROJECT_ID_PATTERN.test(id)) {
-      setDialogError('Enter a valid 32-character Project ID.');
+    if (dialog?.kind !== 'open-project') return;
+    const remoteId = dialog.value.trim();
+    if (!REMOTE_PROJECT_ID_PATTERN.test(remoteId)) {
+      dispatchDialog({ type: 'fail', error: 'Enter a valid 32-character Project ID.' });
       return;
     }
-    setIsOpening(true);
-    setDialogError('');
+    replaceOpenProject(async (afterConfirm) => {
+      setIsOpening(true);
+      try {
+        await openRemoteProject({ remoteId, refresh: true });
+        closeDialog();
+        toast.success('Project opened.');
+      } catch (error) {
+        const message = errorMessage(error, 'The project could not be opened.');
+        if (afterConfirm) toast.error(message);
+        else dispatchDialog({ type: 'fail', error: message });
+      } finally {
+        setIsOpening(false);
+      }
+    });
+  };
+
+  const confirmDeleteProject = async (event: FormEvent) => {
+    event.preventDefault();
+    if (dialog?.kind !== 'delete-project') return;
+    closeDialog();
     try {
-      await loadProject(id);
-      closeDialog();
-      toast.success('Project opened.');
+      await deleteProject(dialog.projectId);
+      toast.success('Project deleted.');
     } catch (error) {
-      setDialogError(error instanceof Error ? error.message : 'The project could not be opened.');
-    } finally {
-      setIsOpening(false);
+      toast.error(errorMessage(error, 'The project could not be deleted.'));
     }
   };
 
@@ -504,21 +518,26 @@ const TopBar = () => {
     if (event.target === event.currentTarget) closeDialog();
   };
 
+  const cancelButton = <DialogButton type='button' onClick={closeDialog}>Cancel</DialogButton>;
+
   return (
     <>
       <WorkbenchTopBar>
         <Identity>
           <Brand>Frontend Fun</Brand>
-          <ProjectNameButton type='button' title='Rename project' onClick={() => openDialog('rename-project')}>{projectName}</ProjectNameButton>
+          <ProjectNameButton type='button' title='Rename project' onClick={() => openDialog({ kind: 'rename-project', value: projectName, error: '' })}>{projectName}</ProjectNameButton>
           <Menu ref={menuRef}>
             <summary><span className='full-label'>Project</span><span className='compact-label'>Proj</span></summary>
             <ProjectMenuPanel>
-              <button type='button' onClick={() => openDialog('rename-project')}>Rename project</button>
-              <button type='button' disabled={isSaving} onClick={() => { closeMenu(); void saveProject(); }}>{isSaving ? 'Saving...' : 'Save'}</button>
-              <button type='button' onClick={() => openDialog('open-project')}>Open project</button>
-              <button type='button' disabled={isSaving} onClick={() => void shareProject()}>Copy share link</button>
+              <button type='button' onClick={newProject}>New project</button>
+              <button type='button' onClick={openProjectDialog}>Open project...</button>
+              <button type='button' onClick={() => openDialog({ kind: 'rename-project', value: projectName, error: '' })}>Rename project</button>
               <hr />
+              <button type='button' disabled={isSaving} onClick={() => { closeMenu(); void saveProject(); }}>{isSaving ? 'Saving...' : 'Save'}</button>
+              <button type='button' disabled={isSaving} onClick={() => void shareProject()}>Copy share link</button>
               <button type='button' onClick={exportZip}>Export ZIP</button>
+              <hr />
+              <button type='button' disabled={!activeProjectId} onClick={() => activeProjectId && openDialog({ kind: 'delete-project', projectId: activeProjectId, projectName })}>Delete project</button>
             </ProjectMenuPanel>
           </Menu>
         </Identity>
@@ -539,31 +558,56 @@ const TopBar = () => {
               <DialogButton type='button' onClick={() => setSettings(defaultWorkbenchSettings)}>Reset settings</DialogButton>
             </SettingsPanel>
           </Menu>
-          <ResetButton type='button' onClick={() => openDialog('reset-project')}>Reset</ResetButton>
+          <ResetButton type='button' onClick={() => openDialog({ kind: 'reset-project' })}>Reset</ResetButton>
           <ShareButton type='button' disabled={isSaving} onClick={() => void shareProject()}>{isSaving ? 'Saving...' : 'Share'}</ShareButton>
         </Controls>
       </WorkbenchTopBar>
 
-      <WorkbenchDialog ref={dialogRef} onCancel={closeDialog} onClick={closeDialogOnBackdrop} onClose={() => setDialogState(null)}>
-        {dialogState === 'reset-project' && (
+      <WorkbenchDialog ref={dialogRef} onCancel={closeDialog} onClick={closeDialogOnBackdrop} onClose={() => dispatchDialog({ type: 'close' })}>
+        {dialog?.kind === 'reset-project' && (
           <form onSubmit={confirmResetProject}>
-            <h2>Reset everything?</h2><p>This clears every file, removes dependencies, and disconnects the saved project. This cannot be undone.</p>
-            <DialogActions><DialogButton type='button' onClick={closeDialog}>Cancel</DialogButton><DialogButton $danger type='submit'>Reset everything</DialogButton></DialogActions>
+            <h2>Reset this project?</h2><p>This clears every file, removes dependencies, and disconnects the saved project. This cannot be undone.</p>
+            <DialogActions>{cancelButton}<DialogButton $danger type='submit'>Reset project</DialogButton></DialogActions>
           </form>
         )}
-        {dialogState === 'rename-project' && (
+        {dialog?.kind === 'rename-project' && (
           <form onSubmit={confirmRenameProject}>
-            <h2>Rename project</h2><label htmlFor='project-name'>Project name<input id='project-name' autoFocus value={dialogValue} onChange={(event) => setDialogValue(event.target.value)} /></label>
-            {dialogError && <DialogError role='alert'>{dialogError}</DialogError>}
-            <DialogActions><DialogButton type='button' onClick={closeDialog}>Cancel</DialogButton><DialogButton $primary type='submit'>Rename project</DialogButton></DialogActions>
+            <h2>Rename project</h2><label htmlFor='project-name'>Project name<input id='project-name' autoFocus value={dialog.value} onChange={(event) => dispatchDialog({ type: 'change', value: event.target.value })} /></label>
+            {dialog.error && <DialogError role='alert'>{dialog.error}</DialogError>}
+            <DialogActions>{cancelButton}<DialogButton $primary type='submit'>Rename project</DialogButton></DialogActions>
           </form>
         )}
-        {dialogState === 'open-project' && (
-          <form onSubmit={(event) => void confirmOpenProject(event)}>
-            <h2>Open saved project</h2><p>Opening a project replaces the files currently in this workbench.</p>
-            <label htmlFor='project-id'>Project ID<input id='project-id' autoFocus value={dialogValue} onChange={(event) => setDialogValue(event.target.value)} placeholder='32-character Project ID' /></label>
-            {dialogError && <DialogError role='alert'>{dialogError}</DialogError>}
-            <DialogActions><DialogButton type='button' onClick={closeDialog}>Cancel</DialogButton><DialogButton $primary type='submit' disabled={isOpening}>{isOpening ? 'Opening...' : 'Open project'}</DialogButton></DialogActions>
+        {dialog?.kind === 'open-project' && (
+          <form onSubmit={confirmOpenRemoteProject}>
+            <h2>Open project</h2>
+            <ProjectList aria-label='Projects in this browser'>
+              {[...projects].sort(byMostRecent).map((project) => (
+                <li key={project.id}>
+                  <button type='button' aria-current={project.id === activeProjectId ? 'true' : undefined} onClick={() => switchProject(project.id)}>
+                    <span>{project.name}</span>
+                    <small>{project.id === activeProjectId ? 'Open now' : formatEdited(project.updatedAt)}</small>
+                  </button>
+                  <button type='button' aria-label={`Delete ${project.name}`} title={`Delete ${project.name}`} onClick={() => openDialog({ kind: 'delete-project', projectId: project.id, projectName: project.name })}>
+                    <Icon name='delete' size={14} />
+                  </button>
+                </li>
+              ))}
+            </ProjectList>
+            <label htmlFor='project-id'>Open a saved project by ID<input id='project-id' value={dialog.value} onChange={(event) => dispatchDialog({ type: 'change', value: event.target.value })} placeholder='32-character Project ID' /></label>
+            {dialog.error && <DialogError role='alert'>{dialog.error}</DialogError>}
+            <DialogActions>{cancelButton}<DialogButton $primary type='submit' disabled={isOpening}>{isOpening ? 'Opening...' : 'Open by ID'}</DialogButton></DialogActions>
+          </form>
+        )}
+        {dialog?.kind === 'delete-project' && (
+          <form onSubmit={(event) => void confirmDeleteProject(event)}>
+            <h2>Delete {dialog.projectName}?</h2><p>This removes the project from this browser. Share links to a saved copy keep working.</p>
+            <DialogActions>{cancelButton}<DialogButton $danger type='submit'>Delete project</DialogButton></DialogActions>
+          </form>
+        )}
+        {dialog?.kind === 'discard-changes' && (
+          <form onSubmit={(event) => { event.preventDefault(); dialog.proceed(); }}>
+            <h2>Discard unsaved changes?</h2><p>Auto-save is off, so changes to {projectName} since it was last saved will be lost.</p>
+            <DialogActions>{cancelButton}<DialogButton $danger type='submit'>Discard changes</DialogButton></DialogActions>
           </form>
         )}
       </WorkbenchDialog>

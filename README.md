@@ -14,14 +14,15 @@ Frontend Fun is a browser-based playground for writing, previewing, and sharing 
 - Sandboxed live preview with responsive, tablet, mobile, and full-screen modes
 - ES modules: import between project files and from npm packages (via esm.sh) with no build step
 - Local autosave and offline support
-- Named projects with remote save, share links, copies, and Project ID restore
+- Multiple local projects with create, switch, rename, and delete
+- Remote save, share links, copies, and Project ID restore
 - Multi-file import and dependency-free ZIP export
 - Responsive Files, Code, Preview, and Terminal views
 - Monaco Editor with Emmet, document formatting, and word wrapping
 
 ## Usage
 
-Files use names like `index.html`, `styles_v2.css`, or `app-1.js`. Paths, spaces, and unsupported extensions are rejected. Files and projects can be renamed from the workbench. The editor autosaves locally through IndexedDB and restores the last valid project after reload. Remote projects use an anonymous Project ID and shareable `?project=` URL; opening one replaces the files currently in the workbench. Share links are read-only. A separate edit token remains in the owner's browser and is never included in the URL or returned by the read API.
+Files use names like `index.html`, `styles_v2.css`, or `app-1.js`. Paths, spaces, and unsupported extensions are rejected. Files and projects can be renamed from the workbench. Projects autosave locally through IndexedDB, and the last open project is restored after reload. Use Project > New project and Open project... to keep several projects in one browser. Remote projects use an anonymous Project ID and shareable `?project=` URL. Opening one never overwrites the open project: it switches to a local copy of that project if one exists, or imports it as a new local project. Share links are read-only. A separate edit token remains in the owner's browser and is never included in the URL or returned by the read API.
 
 Terminal shortcuts include `Ctrl+L`/`clear`, `Enter`, and backspace. New files can be created with `touch filename.css` or `touch filename.js`; HTML is kept as the single preview entry file. Existing CSS and JavaScript files can be removed with `rm filename.js`. `theme <name>`, `font <size>`, and `wrap on|off` change workbench settings, and `preview reload` restarts the preview. The preview runs in a sandboxed iframe, so preview code cannot access the editor DOM or local storage. Runtime errors are shown above the preview.
 
@@ -71,7 +72,7 @@ Preview code can connect to external APIs with fetch, XHR, WebSocket, and EventS
 
 ### Persistence and remote storage
 
-Local projects are stored in IndexedDB. Remote save and open operations use Cloudflare Pages Functions. Updates require both the stored version and a private edit token. The API stores only the token's SHA-256 hash and rejects stale writes with `409` instead of overwriting newer data.
+Local projects are stored in IndexedDB by `projectStorage.ts`: an index of project summaries plus one record per project, each holding its files, dependencies, and API link. Projects saved by older versions (one project in the `filesData`, `dependencies`, and `projectName` keys) are copied into this format on first load; the old keys are left untouched. `projectLibrary.ts` owns the open project and the create, switch, delete, and import actions; `remoteProject.ts` is the API client. Remote save and open operations use Cloudflare Pages Functions. Updates require both the stored version and a private edit token. The API stores only the token's SHA-256 hash and rejects stale writes with `409` instead of overwriting newer data.
 
 ## Installation
 
