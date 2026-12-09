@@ -1,11 +1,13 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useAtomValue } from 'jotai';
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useAtomValue, useSetAtom } from 'jotai';
 
+import { previewRevisionAtom, reloadPreviewAtom } from '../../state/preview';
 import { projectDependenciesAtom, projectFilesAtom } from '../../state/projectAtoms';
 import {
   createPreviewBundle,
   createPreviewShell,
-  PreviewBundle,
+  getPreviewOrigins,
+  isSameDocument,
   PreviewConsoleEntry,
   PreviewConsoleValue,
   PreviewError,
@@ -104,51 +106,81 @@ const ConsoleValue = ({ type, value }: PreviewConsoleValue) => {
   }
 };
 
-const useDebouncedBundle = (bundle: PreviewBundle) => {
-  const [debounced, setDebounced] = useState(bundle);
-  useEffect(() => {
-    const timeout = window.setTimeout(() => setDebounced(bundle), UPDATE_DELAY);
-    return () => window.clearTimeout(timeout);
-  }, [bundle]);
-  return debounced;
+interface PreviewSession {
+  status: PreviewStatusValue;
+  error: PreviewError | null;
+  diagnostics: PreviewError[];
+  consoleEntries: PreviewConsoleEntry[];
+  networkEntries: PreviewNetworkEntry[];
+}
+
+type PreviewSessionAction =
+  | { type: 'reset' }
+  | { type: 'restyle' }
+  | { type: 'rendered' }
+  | { type: 'console'; entry: PreviewConsoleEntry }
+  | { type: 'network'; entry: PreviewNetworkEntry }
+  | { type: 'error'; diagnostic: PreviewError }
+  | { type: 'clear'; view: DevtoolsView };
+
+const initialSession: PreviewSession = { status: 'updating', error: null, diagnostics: [], consoleEntries: [], networkEntries: [] };
+
+// Everything the preview reports about the current document changes together,
+// so one reducer owns it instead of five separate state setters.
+const previewSessionReducer = (state: PreviewSession, action: PreviewSessionAction): PreviewSession => {
+  switch (action.type) {
+    case 'reset':
+      return initialSession;
+    case 'restyle':
+      // Scripts do not run again, so existing logs stay valid.
+      return state.error ? state : { ...state, status: 'updating' };
+    case 'rendered':
+      return state.error ? state : { ...state, status: 'ready' };
+    case 'console':
+      return { ...state, consoleEntries: [...state.consoleEntries, action.entry].slice(-MAX_CONSOLE_ENTRIES) };
+    case 'network': {
+      const existingIndex = state.networkEntries.findIndex(({ id }) => id === action.entry.id);
+      const next = existingIndex === -1
+        ? [...state.networkEntries, action.entry]
+        : state.networkEntries.map((entry, index) => index === existingIndex ? action.entry : entry);
+      return { ...state, networkEntries: next.slice(-MAX_NETWORK_ENTRIES) };
+    }
+    case 'error': {
+      const diagnostics = appendDiagnostic(state.diagnostics, action.diagnostic);
+      return action.diagnostic.recoverable
+        ? { ...state, diagnostics }
+        : { ...state, diagnostics, error: action.diagnostic, status: 'error' };
+    }
+    case 'clear':
+      if (action.view === 'console') return { ...state, consoleEntries: [] };
+      if (action.view === 'network') return { ...state, networkEntries: [] };
+      return { ...state, diagnostics: [], error: null, status: 'ready' };
+  }
 };
 
 const Preview = () => {
   const filesData = useAtomValue(projectFilesAtom);
   const dependencies = useAtomValue(projectDependenciesAtom);
+  const revision = useAtomValue(previewRevisionAtom);
+  const reloadPreview = useSetAtom(reloadPreviewAtom);
   const bundle = useMemo(() => createPreviewBundle(filesData, dependencies), [filesData, dependencies]);
-  const debouncedBundle = useDebouncedBundle(bundle);
-  const [status, setStatus] = useState<PreviewStatusValue>('updating');
-  const [previewError, setPreviewError] = useState<PreviewError | null>(null);
-  const [diagnostics, setDiagnostics] = useState<PreviewError[]>([]);
-  const [consoleEntries, setConsoleEntries] = useState<PreviewConsoleEntry[]>([]);
-  const [networkEntries, setNetworkEntries] = useState<PreviewNetworkEntry[]>([]);
+  const [{ status, error: previewError, diagnostics, consoleEntries, networkEntries }, dispatch] = useReducer(previewSessionReducer, initialSession);
+  // The bundle the current preview document was created from. Its script and
+  // style origins shape the document's Content Security Policy.
+  const [documentBundle, setDocumentBundle] = useState(bundle);
   const [activeDevtoolsView, setActiveDevtoolsView] = useState<DevtoolsView>('console');
   const [isDevtoolsCollapsed, setIsDevtoolsCollapsed] = useState(false);
   const [devtoolsHeight, setDevtoolsHeight] = useState(190);
   const [previewDevice, setPreviewDevice] = useState<PreviewDevice>('desktop');
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [messageListenerReady, setMessageListenerReady] = useState(false);
-  const [documentRevision, setDocumentRevision] = useState(0);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const previewPaneRef = useRef<HTMLElement>(null);
   const channelId = useRef(`preview-${crypto.randomUUID()}`).current;
-  const hasPreviewError = useRef(false);
-  const renderId = useRef(0);
-  const currentBundle = useRef(debouncedBundle);
-  const previousBundle = useRef(debouncedBundle);
-  const dependencyOrigins = useMemo(() => [...new Set(dependencies.flatMap(({ enabled, url }) => {
-    if (!enabled) return [];
-    try {
-      const dependencyUrl = new URL(url);
-      return dependencyUrl.protocol === 'https:' ? [dependencyUrl.origin] : [];
-    } catch {
-      return [];
-    }
-  }))], [dependencies]);
+  // Latest debounced bundle. Renders and style-only updates always send this.
+  const latestBundle = useRef(bundle);
   const shell = useMemo(
-    () => createPreviewShell(channelId, dependencyOrigins, window.location.origin),
-    [channelId, dependencyOrigins],
+    () => createPreviewShell(channelId, getPreviewOrigins(documentBundle), window.location.origin),
+    [channelId, documentBundle],
   );
   const selectedDevice = previewDevices.find(({ id }) => id === previewDevice) || previewDevices[0];
 
@@ -158,105 +190,68 @@ const Preview = () => {
     return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
   }, []);
 
-  const postToFrame = (message: PreviewHostMessage) => {
-    iframeRef.current?.contentWindow?.postMessage(message, '*');
-  };
-
-  const renderCurrentFrame = () => {
-    const frameWindow = iframeRef.current?.contentWindow;
-    if (!frameWindow) return;
-    frameWindow.postMessage({ type: 'preview:render', channelId, renderId: renderId.current, bundle: currentBundle.current } satisfies PreviewHostMessage, '*');
-  };
-
+  // Debounce edits. CSS-only edits restyle the live document; anything else
+  // starts a new document revision.
   useEffect(() => {
-    currentBundle.current = debouncedBundle;
-    const previous = previousBundle.current;
-    if (previous === debouncedBundle) return;
-    previousBundle.current = debouncedBundle;
-    const documentChanged = previous.markup !== debouncedBundle.markup || previous.scripts !== debouncedBundle.scripts || previous.dependencies !== debouncedBundle.dependencies;
-    const stylesChanged = previous.styles !== debouncedBundle.styles;
-    if (!documentChanged && !stylesChanged) return;
+    const timeout = window.setTimeout(() => {
+      const previous = latestBundle.current;
+      if (previous === bundle) return;
+      latestBundle.current = bundle;
+      if (!isSameDocument(previous, bundle)) {
+        setDocumentBundle(bundle);
+        reloadPreview();
+      } else if (previous.styles !== bundle.styles) {
+        dispatch({ type: 'restyle' });
+        iframeRef.current?.contentWindow?.postMessage({ type: 'preview:update-styles', channelId, styles: bundle.styles } satisfies PreviewHostMessage, '*');
+      }
+    }, UPDATE_DELAY);
+    return () => window.clearTimeout(timeout);
+  }, [bundle, channelId, reloadPreview]);
 
-    hasPreviewError.current = false;
-    setPreviewError(null);
-    setDiagnostics([]);
-    setConsoleEntries([]);
-    setNetworkEntries([]);
-    setStatus('updating');
-
-    if (documentChanged) {
-      renderId.current += 1;
-      setDocumentRevision((revision) => revision + 1);
-      return;
-    }
-    if (stylesChanged) {
-      postToFrame({ type: 'preview:update-styles', channelId, styles: debouncedBundle.styles });
-    }
-  }, [channelId, debouncedBundle]);
-
+  // A layout effect attaches the listener in the same commit that mounts the
+  // iframe, before its document can post 'preview:ready'.
   useLayoutEffect(() => {
     const handleMessage = (event: MessageEvent<PreviewFrameMessage>) => {
-      if (event.source !== iframeRef.current?.contentWindow || event.data?.channelId !== channelId) return;
+      const frameWindow = iframeRef.current?.contentWindow;
+      if (!frameWindow || event.source !== frameWindow || event.data?.channelId !== channelId) return;
       if (event.data.type === 'preview:ready') {
-        renderCurrentFrame();
-      } else if (event.data.type === 'preview:rendered' && event.data.renderId === renderId.current) {
-        if (!hasPreviewError.current) setStatus('ready');
+        dispatch({ type: 'reset' });
+        frameWindow.postMessage({ type: 'preview:render', channelId, renderId: revision, bundle: latestBundle.current } satisfies PreviewHostMessage, '*');
+      } else if (event.data.type === 'preview:rendered') {
+        dispatch({ type: 'rendered' });
       } else if (event.data.type === 'preview:console') {
-        if (event.data.renderId !== renderId.current) return;
         const values = Array.isArray(event.data.values)
           ? event.data.values
             .filter((value) => (value?.type === 'text' || value?.type === 'json') && typeof value.value === 'string')
             .slice(0, 20)
             .map((value) => ({ type: value.type, value: value.value.slice(0, 8000) }))
           : [];
-        const entry = { level: event.data.level, values, timestamp: event.data.timestamp } satisfies PreviewConsoleEntry;
-        setConsoleEntries((current) => [...current, entry].slice(-MAX_CONSOLE_ENTRIES));
+        dispatch({ type: 'console', entry: { level: event.data.level, values, timestamp: event.data.timestamp } });
       } else if (event.data.type === 'preview:network') {
-        if (event.data.renderId !== renderId.current) return;
-        const entry = {
-          id: event.data.id,
-          method: event.data.method,
-          url: event.data.url,
-          kind: event.data.kind,
-          state: event.data.state,
-          startedAt: event.data.startedAt,
-          status: event.data.status,
-          duration: event.data.duration,
-          message: event.data.message,
-        } satisfies PreviewNetworkEntry;
-        setNetworkEntries((current) => {
-          const existingIndex = current.findIndex(({ id }) => id === entry.id);
-          const next = existingIndex === -1
-            ? [...current, entry]
-            : current.map((currentEntry, index) => index === existingIndex ? entry : currentEntry);
-          return next.slice(-MAX_NETWORK_ENTRIES);
+        dispatch({
+          type: 'network',
+          entry: {
+            id: event.data.id,
+            method: event.data.method,
+            url: event.data.url,
+            kind: event.data.kind,
+            state: event.data.state,
+            startedAt: event.data.startedAt,
+            status: event.data.status,
+            duration: event.data.duration,
+            message: event.data.message,
+          },
         });
       } else if (event.data.type === 'preview:error') {
-        if (event.data.renderId !== renderId.current) return;
-        const diagnostic = { category: event.data.category, message: event.data.message, source: event.data.source, line: event.data.line, column: event.data.column, recoverable: event.data.recoverable } satisfies PreviewError;
-        setDiagnostics((current) => appendDiagnostic(current, diagnostic));
-        if (!diagnostic.recoverable) {
-          hasPreviewError.current = true;
-          setPreviewError(diagnostic);
-          setStatus('error');
-        }
+        dispatch({
+          type: 'error',
+          diagnostic: { category: event.data.category, message: event.data.message, source: event.data.source, line: event.data.line, column: event.data.column, recoverable: event.data.recoverable },
+        });
       }
     };
     window.addEventListener('message', handleMessage);
-    setMessageListenerReady(true);
     return () => window.removeEventListener('message', handleMessage);
-  }, [channelId]);
-
-  const reloadPreview = () => {
-    hasPreviewError.current = false;
-    renderId.current += 1;
-    setPreviewError(null);
-    setDiagnostics([]);
-    setConsoleEntries([]);
-    setNetworkEntries([]);
-    setStatus('updating');
-    setDocumentRevision((revision) => revision + 1);
-  };
+  }, [channelId, revision]);
 
   const toggleFullscreen = async () => {
     if (document.fullscreenElement === previewPaneRef.current) await document.exitFullscreen();
@@ -266,17 +261,6 @@ const Preview = () => {
   const location = previewError?.line
     ? ` at ${previewError.line}${previewError.column ? `:${previewError.column}` : ''}`
     : '';
-
-  const clearActiveView = () => {
-    if (activeDevtoolsView === 'console') setConsoleEntries([]);
-    if (activeDevtoolsView === 'network') setNetworkEntries([]);
-    if (activeDevtoolsView === 'errors') {
-      setDiagnostics([]);
-      setPreviewError(null);
-      hasPreviewError.current = false;
-      setStatus('ready');
-    }
-  };
 
   const viewCounts: Record<DevtoolsView, number> = {
     console: consoleEntries.length,
@@ -330,7 +314,7 @@ const Preview = () => {
             ))}
           </PreviewControlGroup>
           <PreviewStatus $status={status} aria-label={`Preview ${status}`}><span>{status}</span></PreviewStatus>
-          <ReloadButton type='button' aria-label='Reload preview' title='Reload preview' onClick={reloadPreview}>
+          <ReloadButton type='button' aria-label='Reload preview' title='Reload preview' onClick={() => reloadPreview()}>
             <Icon name='refresh' />
           </ReloadButton>
           <ReloadButton type='button' aria-label={isFullscreen ? 'Exit full screen' : 'Enter full screen'} title={isFullscreen ? 'Exit full screen' : 'Enter full screen'} onClick={() => void toggleFullscreen()}>
@@ -345,18 +329,15 @@ const Preview = () => {
         </PreviewErrorBanner>
       )}
       <PreviewViewport $constrained={Boolean(selectedDevice.width)}>
-        {messageListenerReady && (
-          <PreviewFrame
-            key={documentRevision}
-            ref={iframeRef}
-            $deviceWidth={selectedDevice.width}
-            name='frontend-fun-preview'
-            srcDoc={shell}
-            title={`Live project preview - ${selectedDevice.label}`}
-            sandbox='allow-scripts'
-            onLoad={renderCurrentFrame}
-          />
-        )}
+        <PreviewFrame
+          key={revision}
+          ref={iframeRef}
+          $deviceWidth={selectedDevice.width}
+          name='frontend-fun-preview'
+          srcDoc={shell}
+          title={`Live project preview - ${selectedDevice.label}`}
+          sandbox='allow-scripts'
+        />
       </PreviewViewport>
       <DevtoolsPanel $collapsed={isDevtoolsCollapsed} $height={devtoolsHeight} aria-label='Preview developer tools'>
         <DevtoolsResizeHandle
@@ -394,7 +375,7 @@ const Preview = () => {
             ))}
           </DevtoolsTabs>
           <span>
-            {!isDevtoolsCollapsed && <DevtoolsClear type='button' onClick={clearActiveView}>Clear</DevtoolsClear>}
+            {!isDevtoolsCollapsed && <DevtoolsClear type='button' onClick={() => dispatch({ type: 'clear', view: activeDevtoolsView })}>Clear</DevtoolsClear>}
             <DevtoolsToggle
               type='button'
               $collapsed={isDevtoolsCollapsed}

@@ -76,6 +76,30 @@ export const createPreviewBundle = (files: ProjectFile[], dependencies: PreviewD
   dependencies: dependencies.filter(({ enabled }) => enabled),
 });
 
+// Dependency objects keep their identity until they are edited, so an
+// element-wise comparison detects real changes even though the filtered
+// array is new on every bundle.
+const sameDependencies = (left: PreviewDependency[], right: PreviewDependency[]) =>
+  left.length === right.length && left.every((dependency, index) => dependency === right[index]);
+
+// False when the preview needs a new document. CSS-only changes keep the
+// document and update its styles in place.
+export const isSameDocument = (left: PreviewBundle, right: PreviewBundle) =>
+  left.markup === right.markup &&
+  left.scripts === right.scripts &&
+  sameDependencies(left.dependencies, right.dependencies);
+
+// Origins the preview document's Content Security Policy must allow for
+// scripts and stylesheets.
+export const getPreviewOrigins = (bundle: PreviewBundle) => [...new Set(bundle.dependencies.flatMap(({ url }) => {
+  try {
+    const dependencyUrl = new URL(url);
+    return dependencyUrl.protocol === 'https:' ? [dependencyUrl.origin] : [];
+  } catch {
+    return [];
+  }
+}))];
+
 export const createPreviewShell = (channelId: string, dependencyOrigins: string[], appOrigin: string) => `<!doctype html>
 <html lang="en">
   <head>

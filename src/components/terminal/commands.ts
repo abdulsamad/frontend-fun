@@ -1,15 +1,50 @@
+import { SetStateAction } from 'jotai';
+
+import { FONT_SIZES, isFontSize, isWorkbenchTheme, WORKBENCH_THEMES, WorkbenchSettings } from '../../state/settings';
 import { ProjectFile } from '../../state/types';
+
+export interface CommandContext {
+  files: ProjectFile[];
+  history: string[];
+  settings: WorkbenchSettings;
+  setSettings: (update: SetStateAction<WorkbenchSettings>) => void;
+  reloadPreview: () => void;
+}
 
 const commandList = [
   'help', 'ls', 'tree', 'cat <file>', 'pwd', 'date', 'hostname', 'whoami', 'history',
-  'echo <text>', 'copy <file>', 'download <file>', 'preview reload', 'theme <name>',
+  'echo <text>', 'copy <file>', 'download <file>', 'preview reload', 'theme [name]',
   'wrap <on|off>', 'font <size>', 'clear',
   'touch <file.css|file.js>', 'rm <file>',
 ];
 
 const unsupported = (name: string) => `${name}: this browser does not support that API.`;
 
-const commandOutputs = async (input: string, files: ProjectFile[], history: string[] = []) => {
+const themeCommand = (args: string, { settings, setSettings }: CommandContext) => {
+  const themes = WORKBENCH_THEMES.map(({ id }) => (id === settings.theme ? `* ${id}` : `  ${id}`)).join('\r\n');
+  if (!args) return `Themes:\r\n${themes}`;
+  const theme = args.toLowerCase();
+  if (!isWorkbenchTheme(theme)) return `theme: unknown theme: ${args}\r\nThemes:\r\n${themes}`;
+  setSettings((current) => ({ ...current, theme }));
+  return `Theme set to ${theme}.`;
+};
+
+const wrapCommand = (args: string, { setSettings }: CommandContext) => {
+  const value = args.toLowerCase();
+  if (value !== 'on' && value !== 'off') return 'Usage: wrap <on|off>';
+  setSettings((current) => ({ ...current, wordWrap: value === 'on' }));
+  return `Word wrap ${value}.`;
+};
+
+const fontCommand = (args: string, { settings, setSettings }: CommandContext) => {
+  const size = Number(args);
+  if (!isFontSize(size)) return `Usage: font <size>. Sizes: ${FONT_SIZES.join(', ')} (current ${settings.fontSize}).`;
+  setSettings((current) => ({ ...current, fontSize: size }));
+  return `Editor font size set to ${size}px.`;
+};
+
+const commandOutputs = async (input: string, context: CommandContext) => {
+  const { files, history } = context;
   const [command, ...argumentParts] = input.trim().split(/\s+/);
   const args = argumentParts.join(' ');
   const normalized = command?.toLowerCase();
@@ -51,11 +86,15 @@ const commandOutputs = async (input: string, files: ProjectFile[], history: stri
       return `Downloaded ${file.name}.`;
     }
     case 'preview':
-      return args.toLowerCase() === 'reload' ? 'Reload the preview with the refresh button.' : 'Usage: preview reload';
+      if (args.toLowerCase() !== 'reload') return 'Usage: preview reload';
+      context.reloadPreview();
+      return 'Preview reloaded.';
     case 'theme':
+      return themeCommand(args, context);
     case 'wrap':
+      return wrapCommand(args, context);
     case 'font':
-      return 'Use the View menu to change workbench settings.';
+      return fontCommand(args, context);
     case 'clear':
       return '__CLEAR__';
     default:

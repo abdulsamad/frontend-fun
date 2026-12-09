@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as XTermTerminal } from '@xterm/xterm';
-import { useAtomValue, useSetAtom } from 'jotai';
+import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 
 import '@xterm/xterm/css/xterm.css';
 
+import { reloadPreviewAtom } from '../../state/preview';
 import { addProjectFileAtom, projectFileNamesAtom, projectFilesAtom, removeProjectFileAtom } from '../../state/projectAtoms';
+import { workbenchSettingsAtom } from '../../state/settings';
 import { getLanguageFromFilename, isValidNewFilename } from '../../state/validation';
 import Icon from '../Icon';
 import TerminalShell, { TerminalAction, TerminalHeader, TerminalViewport } from './Terminal';
@@ -16,6 +18,8 @@ const Terminal = () => {
   const projectFiles = useAtomValue(projectFilesAtom);
   const addFile = useSetAtom(addProjectFileAtom);
   const removeFile = useSetAtom(removeProjectFileAtom);
+  const [settings, setSettings] = useAtom(workbenchSettingsAtom);
+  const reloadPreview = useSetAtom(reloadPreviewAtom);
   const [terminalText, setTerminalText] = useState('');
   const terminalElementRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -118,7 +122,7 @@ const Terminal = () => {
           terminal.write(`\r\n${terminalPrompt}`);
           break;
         }
-        commandOutputs(command, projectFiles, commandHistoryRef.current)
+        commandOutputs(command, { files: projectFiles, history: commandHistoryRef.current, settings, setSettings, reloadPreview })
           .then((output) => {
             if (output === '__CLEAR__') {
               resetTerminal();

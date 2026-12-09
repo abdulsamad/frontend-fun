@@ -1,6 +1,6 @@
 import { Component, ErrorInfo, KeyboardEvent, lazy, ReactNode, Suspense, useEffect, useState } from 'react';
 import { Allotment } from 'allotment';
-import { useAtomValue, useSetAtom } from 'jotai';
+import { useAtomValue } from 'jotai';
 import { ToastContainer } from 'react-toastify';
 
 import 'allotment/dist/style.css';
@@ -16,7 +16,7 @@ import GlobalContainer, {
   WorkbenchFrame,
 } from './styles/GlobalContainer';
 import ProjectStateEffects from './state/ProjectStateEffects';
-import { defaultWorkbenchSettings, workbenchSettingsAtom } from './state/settings';
+import { workbenchSettingsAtom } from './state/settings';
 import TopBar from './components/top-bar';
 
 const Sidebar = lazy(() => import('./components/sidebar'));
@@ -189,20 +189,12 @@ const NarrowWorkbench = () => {
 
 const App = () => {
   const compact = useCompactLayout();
-  const settings = useAtomValue(workbenchSettingsAtom);
-  const setSettings = useSetAtom(workbenchSettingsAtom);
+  const theme = useAtomValue(workbenchSettingsAtom).theme;
 
+  // The theme variables style <html> and <body>, which sit outside React.
   useEffect(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('workbenchSettings') || 'null');
-      if (saved && typeof saved === 'object') setSettings({ ...defaultWorkbenchSettings, ...saved });
-    } catch { /* Use defaults when settings are corrupted. */ }
-  }, [setSettings]);
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = settings.theme;
-    localStorage.setItem('workbenchSettings', JSON.stringify(settings));
-  }, [settings]);
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
 
   return (
     <>

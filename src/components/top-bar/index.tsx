@@ -13,7 +13,7 @@ import {
   replaceProjectFilesAtom,
   resetProjectAtom,
 } from '../../state/projectAtoms';
-import { defaultWorkbenchSettings, workbenchSettingsAtom } from '../../state/settings';
+import { defaultWorkbenchSettings, FONT_SIZES, WORKBENCH_THEMES, workbenchSettingsAtom } from '../../state/settings';
 import { isValidProjectName, validateDependencies, validateFiles } from '../../state/validation';
 import { createZipBlob } from '../../utils/createZip';
 import { WorkbenchTopBar } from '../../styles/GlobalContainer';
@@ -528,10 +528,10 @@ const TopBar = () => {
             <summary><span className='full-label'>Settings</span><span className='compact-label'>Set</span></summary>
             <SettingsPanel>
               <label>Theme<select value={settings.theme} onChange={(event) => setSettings((current) => ({ ...current, theme: event.target.value as typeof current.theme }))}>
-                <option value='one-dark'>One Dark</option><option value='one-dark-pro'>One Dark Pro</option><option value='vscode-dark'>VS Code Dark</option><option value='high-contrast'>High Contrast</option>
+                {WORKBENCH_THEMES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
               </select></label>
               <label>Font size<select value={settings.fontSize} onChange={(event) => setSettings((current) => ({ ...current, fontSize: Number(event.target.value) }))}>
-                {[12, 13, 14, 15, 16, 18].map((size) => <option key={size} value={size}>{size}px</option>)}
+                {FONT_SIZES.map((size) => <option key={size} value={size}>{size}px</option>)}
               </select></label>
               <label>Word wrap<input type='checkbox' checked={settings.wordWrap} onChange={(event) => setSettings((current) => ({ ...current, wordWrap: event.target.checked }))} /></label>
               <label>Show terminal<input type='checkbox' checked={settings.showTerminal} onChange={(event) => setSettings((current) => ({ ...current, showTerminal: event.target.checked }))} /></label>
