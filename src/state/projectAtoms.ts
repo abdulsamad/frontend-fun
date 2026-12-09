@@ -18,6 +18,10 @@ export const openFileNamesAtom = atom<string[]>(defaultFilesList);
 export const projectHydratedAtom = atom(false);
 export const projectDependenciesAtom = atom<PreviewDependency[]>([]);
 export const projectNameAtom = atom(DEFAULT_PROJECT_NAME);
+// Bumped whenever the whole file set is replaced: another project opens, or
+// the project is reset. The editor keys its Monaco models by it, so text and
+// undo history from old files never carry over to new files with the same name.
+export const projectFilesGenerationAtom = atom(0);
 
 const summariesEqual = (left: ProjectFileSummary[], right: ProjectFileSummary[]) =>
   left.length === right.length && left.every((file, index) => (
@@ -123,6 +127,7 @@ export const renameProjectAtom = atom(null, (_get, set, value: string) => {
 export const resetProjectAtom = atom(null, (get, set) => {
   const files = get(projectFilesAtom).map((file) => ({ ...file, value: '' }));
   set(projectFilesAtom, files);
+  set(projectFilesGenerationAtom, (generation) => generation + 1);
   set(projectDependenciesAtom, []);
   set(projectNameAtom, DEFAULT_PROJECT_NAME);
 });
@@ -131,6 +136,7 @@ export const replaceProjectFilesAtom = atom(null, (_get, set, value: unknown) =>
   const files = validateFiles(value);
   if (!files) return false;
   set(projectFilesAtom, files);
+  set(projectFilesGenerationAtom, (generation) => generation + 1);
   set(activeFileNameAtom, files[0].name);
   set(openFileNamesAtom, files.map(({ name }) => name));
   return true;

@@ -92,11 +92,10 @@ export const createModuleGraph = (files: ProjectFile[]): PreviewModuleGraph | nu
     let code = '';
     let copiedUntil = 0;
     for (const entry of imports) {
-      // import.meta and non-literal dynamic imports have nothing to resolve.
+      // import.meta and non-literal dynamic imports (including template
+      // literals with ${}) have no specifier (n) to resolve.
       if (entry.n === undefined || entry.d === -2) continue;
       const dynamic = entry.d > -1;
-      const literal = file.value.slice(entry.s, entry.e);
-      if (dynamic && literal.startsWith('`') && literal.includes('${')) continue;
 
       const resolution = resolveSpecifier(entry.n, fileNames);
       if (resolution.kind === 'problem') {

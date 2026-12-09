@@ -43,15 +43,27 @@ const currentSnapshot = (get: Getter): ProjectSnapshot => ({
   remote: get(projectRemoteAtom),
 });
 
-// The values last read from or written to storage. State updates always
-// create new values, so a reference difference means unsaved local changes.
+// State updates always create new values, so comparing references is enough.
+const sameSnapshot = (left: ProjectSnapshot, right: ProjectSnapshot) =>
+  left.name === right.name && left.files === right.files &&
+  left.dependencies === right.dependencies && left.remote === right.remote;
+
+// The values last read from or written to storage.
 const savedSnapshotAtom = atom<ProjectSnapshot | null>(null);
+
+// The content of the last failed local save, for example with a full or
+// unavailable database. Auto-save does not retry the same content, which
+// would loop; the next edit tries again.
+const failedSnapshotAtom = atom<ProjectSnapshot | null>(null);
 
 export const hasUnsavedChangesAtom = atom((get) => {
   const saved = get(savedSnapshotAtom);
-  const current = currentSnapshot(get);
-  return !saved || saved.name !== current.name || saved.files !== current.files ||
-    saved.dependencies !== current.dependencies || saved.remote !== current.remote;
+  return !saved || !sameSnapshot(saved, currentSnapshot(get));
+});
+
+export const localSaveFailedAtom = atom((get) => {
+  const failed = get(failedSnapshotAtom);
+  return failed !== null && sameSnapshot(failed, currentSnapshot(get));
 });
 
 export const byMostRecent = (left: ProjectSummary, right: ProjectSummary) => right.updatedAt - left.updatedAt;
@@ -70,21 +82,33 @@ const showProject = async (get: Getter, set: Setter, project: StoredProject) => 
   set(projectRemoteAtom, project.remote);
   set(activeProjectIdAtom, project.id);
   set(savedSnapshotAtom, currentSnapshot(get));
+  set(failedSnapshotAtom, null);
   syncProjectUrl(project.remote?.id ?? null);
-  await writeActiveProjectId(project.id);
+  // Only decides which project opens next time, so a failure is not fatal.
+  await writeActiveProjectId(project.id).catch((error: unknown) => console.warn('Failed to remember the open project', error));
 };
 
-// Saves the open project and its entry in the project list.
+// Saves the open project and its entry in the project list. Returns false
+// when the save failed, null when there is no project to save.
 export const persistActiveProjectAtom = atom(null, async (get, set) => {
   const id = get(activeProjectIdAtom);
-  if (!id) return;
+  if (!id) return null;
   const snapshot = currentSnapshot(get);
   set(savedSnapshotAtom, snapshot);
   try {
-    set(projectListAtom, await writeProject({ id, ...snapshot, updatedAt: Date.now() }));
+    const index = await writeProject({ id, ...snapshot, updatedAt: Date.now() });
+    set(failedSnapshotAtom, null);
+    // The list feeds the top bar. Only its name and link show there (the
+    // Open dialog refreshes edit times), so skip updates on plain edits.
+    const listed = get(projectListAtom).find((entry) => entry.id === id);
+    const saved = index.find((entry) => entry.id === id);
+    if (!listed || listed.name !== saved?.name || listed.remoteId !== saved?.remoteId) set(projectListAtom, index);
+    return true;
   } catch (error) {
     if (get(savedSnapshotAtom) === snapshot) set(savedSnapshotAtom, null);
+    set(failedSnapshotAtom, snapshot);
     console.error('Failed to save the project locally', error);
+    return false;
   }
 });
 
@@ -110,10 +134,19 @@ export const openLocalProjectAtom = atom(null, async (get, set, id: string) => {
   return true;
 });
 
+// The project opens even when it cannot be stored (storage blocked or
+// full). It then counts as unsaved, so auto-save retries and warns.
 export const createProjectAtom = atom(null, async (get, set, content: ProjectContent) => {
   const project: StoredProject = { ...content, id: crypto.randomUUID(), updatedAt: Date.now() };
-  set(projectListAtom, await writeProject(project));
+  let stored = true;
+  try {
+    set(projectListAtom, await writeProject(project));
+  } catch (error) {
+    stored = false;
+    console.error('Failed to save the new project locally', error);
+  }
   await showProject(get, set, project);
+  if (!stored) set(savedSnapshotAtom, null);
 });
 
 // Deleting the open project opens the most recent remaining one, or a new
@@ -137,7 +170,9 @@ export const refreshProjectListAtom = atom(null, async (_get, set) => {
 // A local copy linked to it is reused so its local edits survive; refresh
 // replaces that copy's content with the latest saved version.
 export const openRemoteProjectAtom = atom(null, async (_get, set, { remoteId, refresh }: { remoteId: string; refresh: boolean }) => {
-  const localCopy = (await readProjectIndex()).find((entry) => entry.remoteId === remoteId);
+  // Without storage there are no local copies; the project still opens.
+  const index = await readProjectIndex().catch((): ProjectSummary[] => []);
+  const localCopy = index.find((entry) => entry.remoteId === remoteId);
   if (localCopy && !refresh && await set(openLocalProjectAtom, localCopy.id)) return;
 
   const remote = await fetchRemoteProject(remoteId);
@@ -170,7 +205,6 @@ export const hydrateProjectsAtom = atom(null, async (get, set): Promise<SharedLi
   set(hydrationStartedAtom, true);
   // Read before opening a project, which rewrites the address bar.
   const sharedId = readProjectIdFromUrl();
-  let shared: SharedLinkResult = { status: 'none' };
   try {
     const index = await readProjectIndex();
     set(projectListAtom, index);
@@ -182,19 +216,22 @@ export const hydrateProjectsAtom = atom(null, async (get, set): Promise<SharedLi
       const legacy = await readLegacyProject(DEFAULT_PROJECT_NAME);
       if (legacy) await set(createProjectAtom, legacy);
     }
-    if (sharedId && get(projectRemoteAtom)?.id !== sharedId) {
-      try {
-        await set(openRemoteProjectAtom, { remoteId: sharedId, refresh: false });
-        shared = { status: 'opened' };
-      } catch (error) {
-        shared = { status: 'failed', message: error instanceof Error ? error.message : 'The shared project could not be opened.' };
-      }
-    }
-    if (!get(activeProjectIdAtom)) await set(createProjectAtom, blankProject());
   } catch (error) {
+    // Storage can be blocked entirely. A share link still opens below.
     console.error('Failed to load local projects', error);
-  } finally {
-    set(projectHydratedAtom, true);
   }
+  // Auto-save starts now, so edits made while a share link loads are kept.
+  set(projectHydratedAtom, true);
+
+  let shared: SharedLinkResult = { status: 'none' };
+  if (sharedId && get(projectRemoteAtom)?.id !== sharedId) {
+    try {
+      await set(openRemoteProjectAtom, { remoteId: sharedId, refresh: false });
+      shared = { status: 'opened' };
+    } catch (error) {
+      shared = { status: 'failed', message: error instanceof Error ? error.message : 'The shared project could not be opened.' };
+    }
+  }
+  if (!get(activeProjectIdAtom)) await set(createProjectAtom, blankProject());
   return shared;
 });

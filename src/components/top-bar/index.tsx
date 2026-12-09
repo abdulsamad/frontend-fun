@@ -317,6 +317,7 @@ type Dialog =
   | { kind: 'open-project'; value: string; error: string }
   | { kind: 'reset-project' }
   | { kind: 'delete-project'; projectId: string; projectName: string }
+  | { kind: 'replace-local-copy'; remoteId: string; projectId: string; projectName: string }
   | { kind: 'discard-changes'; proceed: () => void };
 
 type DialogAction =
@@ -533,6 +534,27 @@ const TopBar = () => {
     closeDialog();
   };
 
+  // Loads the latest saved version. Errors show inline in the Open dialog
+  // while it is up, and as a toast once another dialog replaced it.
+  const openSavedVersion = (remoteId: string, inline: boolean) => replaceOpenProject(async (afterConfirm) => {
+    setIsOpening(true);
+    try {
+      await openRemoteProject({ remoteId, refresh: true });
+      closeDialog();
+      toast.success('Project opened.');
+    } catch (error) {
+      const message = errorMessage(error, 'The project could not be opened.');
+      if (inline && !afterConfirm) {
+        dispatchDialog({ type: 'fail', error: message });
+      } else {
+        closeDialog();
+        toast.error(message);
+      }
+    } finally {
+      setIsOpening(false);
+    }
+  });
+
   const confirmOpenRemoteProject = (event: FormEvent) => {
     event.preventDefault();
     if (dialog?.kind !== 'open-project') return;
@@ -541,20 +563,14 @@ const TopBar = () => {
       dispatchDialog({ type: 'fail', error: 'Enter a valid 32-character Project ID.' });
       return;
     }
-    replaceOpenProject(async (afterConfirm) => {
-      setIsOpening(true);
-      try {
-        await openRemoteProject({ remoteId, refresh: true });
-        closeDialog();
-        toast.success('Project opened.');
-      } catch (error) {
-        const message = errorMessage(error, 'The project could not be opened.');
-        if (afterConfirm) toast.error(message);
-        else dispatchDialog({ type: 'fail', error: message });
-      } finally {
-        setIsOpening(false);
-      }
-    });
+    // Loading the saved version overwrites a local copy linked to it, which
+    // may hold edits that never reached the server, so ask first.
+    const localCopy = projects.find((project) => project.remoteId === remoteId);
+    if (localCopy) {
+      openDialog({ kind: 'replace-local-copy', remoteId, projectId: localCopy.id, projectName: localCopy.name });
+      return;
+    }
+    openSavedVersion(remoteId, true);
   };
 
   const confirmDeleteProject = async (event: FormEvent) => {
@@ -686,6 +702,16 @@ const TopBar = () => {
           <form onSubmit={(event) => void confirmDeleteProject(event)}>
             <h2>Delete {dialog.projectName}?</h2><p>This removes the project from this browser. Share links to a saved copy keep working.</p>
             <DialogActions>{cancelButton}<DialogButton $danger type='submit'>Delete project</DialogButton></DialogActions>
+          </form>
+        )}
+        {dialog?.kind === 'replace-local-copy' && (
+          <form onSubmit={(event) => { event.preventDefault(); openSavedVersion(dialog.remoteId, false); }}>
+            <h2>{dialog.projectName} is already in this browser</h2>
+            <p>Open your local copy, or replace it with the saved version. Replacing it loses edits that were not saved to the server.</p>
+            <DialogActions>
+              <DialogButton type='button' onClick={() => switchProject(dialog.projectId)}>Open local copy</DialogButton>
+              <DialogButton $danger type='submit' disabled={isOpening}>{isOpening ? 'Opening...' : 'Replace with saved version'}</DialogButton>
+            </DialogActions>
           </form>
         )}
         {dialog?.kind === 'discard-changes' && (

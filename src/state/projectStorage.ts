@@ -9,7 +9,7 @@ import { isValidProjectName, validateDependencies, validateFiles } from './valid
 //   activeProjectId   -> id of the project open in the workbench
 
 export const REMOTE_PROJECT_ID_PATTERN = /^[a-f0-9]{32}$/i;
-export const PROJECT_EDIT_TOKEN_PATTERN = /^[a-f0-9]{64}$/i;
+const PROJECT_EDIT_TOKEN_PATTERN = /^[a-f0-9]{64}$/i;
 
 // Link to a project saved with the API. editToken is null when this browser
 // only has read access (for example, a project opened from a share link).

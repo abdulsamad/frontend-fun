@@ -7,6 +7,8 @@ import {
   activeFileAtom,
   closeProjectFileAtom,
   openFileNamesAtom,
+  projectFileNamesAtom,
+  projectFilesGenerationAtom,
   projectFileSummariesAtom,
   selectProjectFileAtom,
   updateActiveFileAtom,
@@ -31,6 +33,8 @@ const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)
 const Editor = () => {
   const activeFile = useAtomValue(activeFileAtom);
   const files = useAtomValue(projectFileSummariesAtom);
+  const fileNames = useAtomValue(projectFileNamesAtom);
+  const generation = useAtomValue(projectFilesGenerationAtom);
   const openFiles = useAtomValue(openFileNamesAtom);
   const selectFile = useSetAtom(selectProjectFileAtom);
   const closeFile = useSetAtom(closeProjectFileAtom);
@@ -40,12 +44,27 @@ const Editor = () => {
   const [cursor, setCursor] = useState({ lineNumber: 1, column: 1 });
   const [isEditorReady, setIsEditorReady] = useState(false);
   const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
+  const monacoRef = useRef<Parameters<OnMount>[1] | null>(null);
   const cursorSubscription = useRef<{ dispose: () => void } | null>(null);
 
   useEffect(() => () => cursorSubscription.current?.dispose(), []);
 
+  // Monaco keeps one model per path and reuses it as is, even when the file
+  // behind that path changed. Models are keyed by the file set generation,
+  // and models of removed files or older file sets are disposed here. This
+  // runs after the editor switched to the new model: child effects run first.
+  useEffect(() => {
+    const monaco = monacoRef.current;
+    if (!monaco) return;
+    const current = new Set(fileNames.map((name) => `/${generation}/${name}`));
+    for (const model of monaco.editor.getModels()) {
+      if (!current.has(model.uri.path)) model.dispose();
+    }
+  }, [fileNames, generation, isEditorReady]);
+
   const handleEditorMount: OnMount = (editor, monaco) => {
     editorRef.current = editor;
+    monacoRef.current = monaco;
     setIsEditorReady(true);
     emmetHTML(monaco as never);
     emmetCSS(monaco as never);
@@ -144,7 +163,7 @@ const Editor = () => {
           theme={MONACO_THEMES[settings.theme]}
           language={activeFile.language}
           value={activeFile.value}
-          path={activeFile.name}
+          path={`${generation}/${activeFile.name}`}
           onChange={(value) => updateActiveFile(value ?? '')}
           onMount={handleEditorMount}
           beforeMount={(monaco) => {

@@ -51,15 +51,15 @@ export interface PreviewNetworkEntry {
 }
 
 export type PreviewHostMessage =
-  | { type: 'preview:render'; channelId: string; renderId: number; bundle: PreviewBundle }
+  | { type: 'preview:render'; channelId: string; bundle: PreviewBundle }
   | { type: 'preview:update-styles'; channelId: string; styles: string };
 
 export type PreviewFrameMessage =
   | { type: 'preview:ready'; channelId: string }
-  | { type: 'preview:rendered'; channelId: string; renderId: number }
-  | ({ type: 'preview:console'; channelId: string; renderId: number } & PreviewConsoleEntry)
-  | ({ type: 'preview:network'; channelId: string; renderId: number } & PreviewNetworkEntry)
-  | ({ type: 'preview:error'; channelId: string; renderId: number } & PreviewError);
+  | { type: 'preview:rendered'; channelId: string }
+  | ({ type: 'preview:console'; channelId: string } & PreviewConsoleEntry)
+  | ({ type: 'preview:network'; channelId: string } & PreviewNetworkEntry)
+  | ({ type: 'preview:error'; channelId: string } & PreviewError);
 
 const joinFiles = (
   files: ProjectFile[],
@@ -133,9 +133,9 @@ export const createPreviewShell = (channelId: string, dependencyOrigins: string[
         const moduleNames = new Map();
         const root = document.getElementById('frontend-fun-root');
         const styles = document.getElementById('frontend-fun-styles');
-        let lastRenderId = null;
+        // Each preview is a new document that renders once.
+        let renderStarted = false;
         const send = (message) => parent.postMessage({ ...message, channelId }, '*');
-        let activeRenderId = 0;
         let networkSequence = 0;
         const nextNetworkId = () => String(++networkSequence);
         const jsonReplacer = (() => {
@@ -185,7 +185,6 @@ export const createPreviewShell = (channelId: string, dependencyOrigins: string[
           console[level] = (...values) => {
             send({
               type: 'preview:console',
-              renderId: activeRenderId,
               level,
               values: values.slice(0, 20).map(safeSerialize),
               timestamp: Date.now(),
@@ -193,7 +192,6 @@ export const createPreviewShell = (channelId: string, dependencyOrigins: string[
             if (level === 'error') {
               send({
                 type: 'preview:error',
-                renderId: activeRenderId,
                 category: 'runtime',
                 message: values.map((value) => safeSerialize(value).value).join(' ').slice(0, 8000) || 'Console error',
                 source: 'console.error',
@@ -203,7 +201,7 @@ export const createPreviewShell = (channelId: string, dependencyOrigins: string[
             original(...values);
           };
         }
-        const reportNetwork = (entry) => send({ type: 'preview:network', renderId: activeRenderId, ...entry });
+        const reportNetwork = (entry) => send({ type: 'preview:network', ...entry });
         // Bare imports only resolve when a .js file imports them, because
         // .js files are where package names are collected for the import map.
         const explainError = (message) => /Failed to resolve module specifier/.test(message)
@@ -211,7 +209,6 @@ export const createPreviewShell = (channelId: string, dependencyOrigins: string[
           : message;
         const reportError = (category, error, line, column, source, recoverable = false) => send({
           type: 'preview:error',
-          renderId: activeRenderId,
           category,
           message: explainError(error instanceof Error ? error.message : String(error || 'Preview runtime error')),
           source: moduleNames.get(source) || source,
@@ -403,8 +400,7 @@ export const createPreviewShell = (channelId: string, dependencyOrigins: string[
           }
         };
 
-        const render = async (bundle, renderId) => {
-          activeRenderId = renderId;
+        const render = async (bundle) => {
           styles.textContent = bundle.styles;
           root.innerHTML = bundle.markup;
           if (bundle.modules) installImportMap(bundle.modules);
@@ -421,19 +417,18 @@ export const createPreviewShell = (channelId: string, dependencyOrigins: string[
             projectScript.textContent = bundle.scripts + '\\n//# sourceURL=frontend-fun-preview.js';
             document.body.append(projectScript);
           }
-          send({ type: 'preview:rendered', renderId });
+          send({ type: 'preview:rendered' });
         };
 
         window.addEventListener('message', (event) => {
           if (event.source !== parent || event.data?.channelId !== channelId) return;
           if (event.data.type === 'preview:update-styles') {
             styles.textContent = event.data.styles;
-            send({ type: 'preview:rendered', renderId: activeRenderId });
+            send({ type: 'preview:rendered' });
           }
-          if (event.data.type === 'preview:render') {
-            if (event.data.renderId === lastRenderId) return;
-            lastRenderId = event.data.renderId;
-            render(event.data.bundle, event.data.renderId).catch((error) => reportError('runtime', error));
+          if (event.data.type === 'preview:render' && !renderStarted) {
+            renderStarted = true;
+            render(event.data.bundle).catch((error) => reportError('runtime', error));
           }
         });
 

@@ -1,6 +1,6 @@
 import { FilesPayload, FilesResponse, MAX_PROJECT_SIZE } from '../shared/filesContract';
 import { DEFAULT_PROJECT_NAME } from './projectAtoms';
-import { PROJECT_EDIT_TOKEN_PATTERN, REMOTE_PROJECT_ID_PATTERN, RemoteLink } from './projectStorage';
+import { parseRemoteLink, REMOTE_PROJECT_ID_PATTERN, RemoteLink } from './projectStorage';
 import { PreviewDependency, ProjectFile } from './types';
 import { isValidProjectName, validateDependencies, validateFiles } from './validation';
 
@@ -74,11 +74,11 @@ export const saveRemoteProject = async (payload: FilesPayload, link: RemoteLink 
     if (response.status === 409) throw new Error('This project changed elsewhere. Open it again before saving.');
     throw new Error(data.err || 'The project could not be saved.');
   }
-  if (target) return { id: data.id, version: data.version, editToken: target.editToken };
-  if (!PROJECT_EDIT_TOKEN_PATTERN.test(data.editToken || '')) {
-    throw new Error('The project was saved without a valid ownership token.');
-  }
-  return { id: data.id, version: data.version, editToken: data.editToken!.toLowerCase() };
+  // The link is stored and put in the address bar, so check it like stored data.
+  const saved = parseRemoteLink({ id: data.id, version: data.version, editToken: target ? target.editToken : data.editToken });
+  if (!saved?.version) throw new Error('The project service returned an invalid response.');
+  if (!saved.editToken) throw new Error('The project was saved without a valid ownership token.');
+  return saved;
 };
 
 export const readProjectIdFromUrl = () => {
@@ -100,7 +100,7 @@ const escapeAttribute = (value: string) => value.replace(/&/g, '&amp;').replace(
 
 export const projectEmbedCode = (id: string, name: string) => {
   const src = `${projectShareUrl(id)}&embed`;
-  return `<iframe src="${escapeAttribute(src)}" title="${escapeAttribute(name)} - Frontend Fun" width="100%" height="480" style="border: 0; border-radius: 8px;" loading="lazy" allow="clipboard-write"></iframe>`;
+  return `<iframe src="${escapeAttribute(src)}" title="${escapeAttribute(name)} - Frontend Fun" width="100%" height="480" style="border: 0; border-radius: 8px;" loading="lazy" allow="clipboard-write; fullscreen"></iframe>`;
 };
 
 // Keeps ?project= in the address bar in step with the open project.

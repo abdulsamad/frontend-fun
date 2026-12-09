@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Component, ReactNode, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useAtomValue, useSetAtom } from 'jotai';
 
 import { previewRevisionAtom, reloadPreviewAtom } from '../../state/preview';
@@ -11,7 +11,6 @@ import {
   PreviewConsoleEntry,
   PreviewConsoleValue,
   PreviewError,
-  PreviewFrameMessage,
   PreviewHostMessage,
   PreviewNetworkEntry,
   PreviewStatus as PreviewStatusValue,
@@ -36,6 +35,7 @@ import {
   DevtoolsToggle,
   ErrorRow,
   NetworkRow,
+  PreviewCrash,
   PreviewErrorBanner,
   PreviewFrame,
   PreviewViewport,
@@ -65,6 +65,51 @@ const previewDevices: Array<{ id: PreviewDevice; label: string; icon: 'desktop' 
   { id: 'tablet', label: 'Tablet preview - 768 px', icon: 'tablet', width: 768 },
   { id: 'mobile', label: 'Mobile preview - 375 px', icon: 'mobile', width: 375 },
 ];
+
+// The frame runs project code, and project code can post any message on the
+// channel. Every field is checked here before it reaches state or the DOM.
+const text = (value: unknown, fallback = '') => (typeof value === 'string' ? value.slice(0, 8000) : fallback);
+const optionalText = (value: unknown) => (typeof value === 'string' ? value.slice(0, 2000) : undefined);
+const finite = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
+const oneOf = <T extends string>(value: unknown, allowed: readonly T[], fallback: T): T =>
+  (allowed as readonly unknown[]).includes(value) ? value as T : fallback;
+
+const CONSOLE_LEVELS = ['log', 'info', 'warn', 'error', 'debug'] as const;
+const NETWORK_KINDS = ['fetch', 'xhr', 'script', 'stylesheet'] as const;
+const NETWORK_STATES = ['pending', 'success', 'error'] as const;
+const ERROR_CATEGORIES = ['syntax', 'module', 'runtime', 'network', 'security'] as const;
+
+const readConsoleEntry = (data: Record<string, unknown>): PreviewConsoleEntry => ({
+  level: oneOf(data.level, CONSOLE_LEVELS, 'log'),
+  values: Array.isArray(data.values)
+    ? data.values
+      .filter((value): value is PreviewConsoleValue => (value?.type === 'text' || value?.type === 'json') && typeof value.value === 'string')
+      .slice(0, 20)
+      .map((value) => ({ type: value.type, value: value.value.slice(0, 8000) }))
+    : [],
+  timestamp: finite(data.timestamp) ?? Date.now(),
+});
+
+const readNetworkEntry = (data: Record<string, unknown>): PreviewNetworkEntry | null => (typeof data.id === 'string' ? {
+  id: data.id.slice(0, 100),
+  method: text(data.method, 'GET').slice(0, 20),
+  url: text(data.url),
+  kind: oneOf(data.kind, NETWORK_KINDS, 'fetch'),
+  state: oneOf(data.state, NETWORK_STATES, 'error'),
+  startedAt: finite(data.startedAt) ?? Date.now(),
+  status: finite(data.status),
+  duration: finite(data.duration),
+  message: optionalText(data.message),
+} : null);
+
+const readDiagnostic = (data: Record<string, unknown>): PreviewError => ({
+  category: oneOf(data.category, ERROR_CATEGORIES, 'runtime'),
+  message: text(data.message, 'Preview runtime error'),
+  source: optionalText(data.source),
+  line: finite(data.line),
+  column: finite(data.column),
+  recoverable: data.recoverable === true,
+});
 
 const appendDiagnostic = (current: PreviewError[], diagnostic: PreviewError) => {
   const previous = current.at(-1);
@@ -213,51 +258,39 @@ const Preview = ({ defaultDevtoolsCollapsed = false }: { defaultDevtoolsCollapse
   // A layout effect attaches the listener in the same commit that mounts the
   // iframe, before its document can post 'preview:ready'.
   useLayoutEffect(() => {
-    const handleMessage = (event: MessageEvent<PreviewFrameMessage>) => {
+    const handleMessage = (event: MessageEvent<unknown>) => {
       const frameWindow = iframeRef.current?.contentWindow;
-      if (!frameWindow || event.source !== frameWindow || event.data?.channelId !== channelId) return;
-      if (event.data.type === 'preview:ready') {
+      const data = event.data;
+      if (!frameWindow || event.source !== frameWindow || typeof data !== 'object' || data === null) return;
+      const message = data as Record<string, unknown>;
+      if (message.channelId !== channelId) return;
+      if (message.type === 'preview:ready') {
         dispatch({ type: 'reset' });
-        frameWindow.postMessage({ type: 'preview:render', channelId, renderId: revision, bundle: latestBundle.current } satisfies PreviewHostMessage, '*');
-      } else if (event.data.type === 'preview:rendered') {
+        frameWindow.postMessage({ type: 'preview:render', channelId, bundle: latestBundle.current } satisfies PreviewHostMessage, '*');
+      } else if (message.type === 'preview:rendered') {
         dispatch({ type: 'rendered' });
-      } else if (event.data.type === 'preview:console') {
-        const values = Array.isArray(event.data.values)
-          ? event.data.values
-            .filter((value) => (value?.type === 'text' || value?.type === 'json') && typeof value.value === 'string')
-            .slice(0, 20)
-            .map((value) => ({ type: value.type, value: value.value.slice(0, 8000) }))
-          : [];
-        dispatch({ type: 'console', entry: { level: event.data.level, values, timestamp: event.data.timestamp } });
-      } else if (event.data.type === 'preview:network') {
-        dispatch({
-          type: 'network',
-          entry: {
-            id: event.data.id,
-            method: event.data.method,
-            url: event.data.url,
-            kind: event.data.kind,
-            state: event.data.state,
-            startedAt: event.data.startedAt,
-            status: event.data.status,
-            duration: event.data.duration,
-            message: event.data.message,
-          },
-        });
-      } else if (event.data.type === 'preview:error') {
-        dispatch({
-          type: 'error',
-          diagnostic: { category: event.data.category, message: event.data.message, source: event.data.source, line: event.data.line, column: event.data.column, recoverable: event.data.recoverable },
-        });
+      } else if (message.type === 'preview:console') {
+        dispatch({ type: 'console', entry: readConsoleEntry(message) });
+      } else if (message.type === 'preview:network') {
+        const entry = readNetworkEntry(message);
+        if (entry) dispatch({ type: 'network', entry });
+      } else if (message.type === 'preview:error') {
+        dispatch({ type: 'error', diagnostic: readDiagnostic(message) });
       }
     };
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [channelId, revision]);
+  }, [channelId]);
 
+  // The browser can still refuse, for example in an iframe without the
+  // fullscreen permission, so a rejection is expected and ignored.
   const toggleFullscreen = async () => {
-    if (document.fullscreenElement === previewPaneRef.current) await document.exitFullscreen();
-    else await previewPaneRef.current?.requestFullscreen();
+    try {
+      if (document.fullscreenElement === previewPaneRef.current) await document.exitFullscreen();
+      else await previewPaneRef.current?.requestFullscreen();
+    } catch (error) {
+      console.warn('Full screen is not available here', error);
+    }
   };
 
   const location = previewError?.line
@@ -326,9 +359,11 @@ const Preview = ({ defaultDevtoolsCollapsed = false }: { defaultDevtoolsCollapse
           <ReloadButton type='button' aria-label='Reload preview' title='Reload preview' onClick={() => reloadPreview()}>
             <Icon name='refresh' />
           </ReloadButton>
-          <ReloadButton type='button' aria-label={isFullscreen ? 'Exit full screen' : 'Enter full screen'} title={isFullscreen ? 'Exit full screen' : 'Enter full screen'} onClick={() => void toggleFullscreen()}>
-            <Icon name={isFullscreen ? 'fullscreen-exit' : 'fullscreen'} />
-          </ReloadButton>
+          {document.fullscreenEnabled && (
+            <ReloadButton type='button' aria-label={isFullscreen ? 'Exit full screen' : 'Enter full screen'} title={isFullscreen ? 'Exit full screen' : 'Enter full screen'} onClick={() => void toggleFullscreen()}>
+              <Icon name={isFullscreen ? 'fullscreen-exit' : 'fullscreen'} />
+            </ReloadButton>
+          )}
         </PreviewActions>
       </PreviewToolbar>
       {previewError && (
@@ -432,4 +467,32 @@ const Preview = ({ defaultDevtoolsCollapsed = false }: { defaultDevtoolsCollapse
   );
 };
 
-export default Preview;
+// Last line of defense: a render error in the preview must not replace the
+// whole workbench, or a broken project would reopen into a crash on reload.
+class PreviewBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error) {
+    console.error('Preview error', error);
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <PreviewCrash role='alert'>
+        <p>The preview stopped working.</p>
+        <button type='button' onClick={() => this.setState({ failed: false })}>Try again</button>
+      </PreviewCrash>
+    );
+  }
+}
+
+const SafePreview = (props: { defaultDevtoolsCollapsed?: boolean }) => (
+  <PreviewBoundary><Preview {...props} /></PreviewBoundary>
+);
+
+export default SafePreview;

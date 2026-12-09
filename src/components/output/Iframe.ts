@@ -285,3 +285,26 @@ export const ClearDiagnosticsButton = styled.button`
 
   &:hover { color: var(--workbench-text); }
 `;
+
+export const PreviewCrash = styled.div`
+  display: grid;
+  flex: 1;
+  block-size: 100%;
+  align-content: center;
+  justify-items: center;
+  gap: 10px;
+  background: var(--workbench-editor);
+  color: var(--workbench-muted);
+
+  p { margin: 0; }
+
+  button {
+    min-block-size: 28px;
+    padding-inline: 12px;
+    border: 1px solid var(--workbench-control-border);
+    border-radius: 3px;
+    background: var(--workbench-hover);
+    color: var(--workbench-text);
+    cursor: pointer;
+  }
+`;
