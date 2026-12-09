@@ -46,6 +46,7 @@ import {
   PreviewControlButton,
   PreviewControlGroup,
   PreviewLabel,
+  PreviewModeBadge,
   PreviewStatus,
   PreviewToolbar,
   ReloadButton,
@@ -297,7 +298,14 @@ const Preview = () => {
     <PreviewPane ref={previewPaneRef} id='output' aria-label='Live preview'>
       <PreviewToolbar>
         <PreviewLabel>Preview</PreviewLabel>
-        <PreviewAddressBar><span>localhost / preview</span></PreviewAddressBar>
+        <PreviewAddressBar>
+          <span>localhost / preview</span>
+          {documentBundle.modules && (
+            <PreviewModeBadge title='A JavaScript file uses import or export, so every JS file runs as an ES module with its own scope. Assign window.fn = fn to call a function from an inline HTML handler.'>
+              ES modules
+            </PreviewModeBadge>
+          )}
+        </PreviewAddressBar>
         <PreviewActions>
           <PreviewControlGroup role='group' aria-label='Preview device'>
             {previewDevices.map((device) => (

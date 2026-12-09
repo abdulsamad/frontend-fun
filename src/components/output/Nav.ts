@@ -53,6 +53,18 @@ export const PreviewAddressBar = styled.div`
   }
 `;
 
+export const PreviewModeBadge = styled.small`
+  flex: none;
+  margin-inline-start: auto;
+  padding: 1px 6px;
+  border: 1px solid var(--workbench-border);
+  border-radius: 3px;
+  color: var(--workbench-muted);
+  font-family: var(--font-interface);
+  font-size: 0.625rem;
+  line-height: 1.4;
+`;
+
 export const PreviewStatus = styled.span<{ $status: 'updating' | 'ready' | 'error' }>`
   display: inline-flex;
   align-items: center;

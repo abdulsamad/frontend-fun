@@ -12,6 +12,7 @@ Frontend Fun is a browser-based playground for writing, previewing, and sharing 
 - VS Code-style top bar with One Dark, VS Code Dark, and High Contrast themes
 - Configurable word wrap, editor font size, terminal visibility, and auto-save
 - Sandboxed live preview with responsive, tablet, mobile, and full-screen modes
+- ES modules: import between project files and from npm packages (via esm.sh) with no build step
 - Local autosave and offline support
 - Named projects with remote save, share links, copies, and Project ID restore
 - Multi-file import and dependency-free ZIP export
@@ -23,6 +24,13 @@ Frontend Fun is a browser-based playground for writing, previewing, and sharing 
 Files use names like `index.html`, `styles_v2.css`, or `app-1.js`. Paths, spaces, and unsupported extensions are rejected. Files and projects can be renamed from the workbench. The editor autosaves locally through IndexedDB and restores the last valid project after reload. Remote projects use an anonymous Project ID and shareable `?project=` URL; opening one replaces the files currently in the workbench. Share links are read-only. A separate edit token remains in the owner's browser and is never included in the URL or returned by the read API.
 
 Terminal shortcuts include `Ctrl+L`/`clear`, `Enter`, and backspace. New files can be created with `touch filename.css` or `touch filename.js`; HTML is kept as the single preview entry file. Existing CSS and JavaScript files can be removed with `rm filename.js`. `theme <name>`, `font <size>`, and `wrap on|off` change workbench settings, and `preview reload` restarts the preview. The preview runs in a sandboxed iframe, so preview code cannot access the editor DOM or local storage. Runtime errors are shown above the preview.
+
+JavaScript files run as classic scripts that share one global scope until any file uses `import` or `export`. Then every JS file runs as an ES module with its own scope, and the preview toolbar shows an "ES modules" badge. In module mode:
+
+- `import { x } from './utils.js'` imports another project file.
+- `import confetti from 'canvas-confetti'` (or `'lodash-es@4'`, `'react-dom/client'`) loads the package from esm.sh.
+- Full `https://` URLs are imported as-is.
+- Inline HTML handlers such as `onclick="run()"` need the function on `window` (`window.run = run`).
 
 ## Architecture
 
@@ -57,7 +65,7 @@ Explorer, editor, preview, and terminal modules are loaded with React lazy impor
 
 `createPreviewBundle` groups validated files into markup, styles, and scripts. The parent application sends that bundle to a sandboxed iframe through `postMessage`; source and channel checks prevent unrelated messages from changing preview state.
 
-CSS is assigned through `textContent`, so values containing closing style tags cannot escape into the iframe shell. CSS-only edits update the existing document without remounting it. HTML or JavaScript edits create a new iframe revision, which resets prior document and script state. Render IDs prevent duplicate script execution, while runtime errors and unhandled promise rejections are reported to the preview toolbar.
+CSS is assigned through `textContent`, so values containing closing style tags cannot escape into the iframe shell. In module mode, `createModuleGraph` uses es-module-lexer to find imports, rewrites `./file.js` imports to stable URLs, and collects npm package names. The iframe turns each file into a blob URL and installs an import map, because a module loaded from a blob URL cannot resolve relative imports on its own. CSS-only edits update the existing document without remounting it. HTML or JavaScript edits create a new iframe revision, which resets prior document and script state. Render IDs prevent duplicate script execution, while runtime errors and unhandled promise rejections are reported to the preview toolbar.
 
 Preview code can connect to external APIs with fetch, XHR, WebSocket, and EventSource. The opaque iframe origin, an app-origin request guard, and server-side fetch metadata checks prevent preview code from reading or mutating Frontend Fun project APIs and R2-backed storage.
 

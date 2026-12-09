@@ -1,9 +1,13 @@
 import { PreviewDependency, ProjectFile } from '../state/types';
+import { createModuleGraph, PreviewModuleGraph, PROJECT_MODULE_ORIGIN, sameModuleGraph } from './previewModules';
 
 export interface PreviewBundle {
   markup: string;
   styles: string;
+  // Classic mode: every JS file joined into one script sharing global scope.
   scripts: string;
+  // Module mode: set when any JS file uses import/export. scripts is empty.
+  modules: PreviewModuleGraph | null;
   dependencies: PreviewDependency[];
 }
 
@@ -66,15 +70,19 @@ const joinFiles = (
   .map((file) => `${createSeparator(file.name)}\n${file.value}`)
   .join('\n\n');
 
-export const createPreviewBundle = (files: ProjectFile[], dependencies: PreviewDependency[] = []): PreviewBundle => ({
-  markup: files
-    .filter((file) => file.language === 'html' || file.language === 'htm')
-    .map((file) => `<!-- ${file.name} -->\n${file.value}`)
-    .join('\n\n'),
-  styles: joinFiles(files, 'css', (name) => `/* ${name} */`),
-  scripts: joinFiles(files, 'javascript', (name) => `// ${name}`),
-  dependencies: dependencies.filter(({ enabled }) => enabled),
-});
+export const createPreviewBundle = (files: ProjectFile[], dependencies: PreviewDependency[] = []): PreviewBundle => {
+  const modules = createModuleGraph(files);
+  return {
+    markup: files
+      .filter((file) => file.language === 'html' || file.language === 'htm')
+      .map((file) => `<!-- ${file.name} -->\n${file.value}`)
+      .join('\n\n'),
+    styles: joinFiles(files, 'css', (name) => `/* ${name} */`),
+    scripts: modules ? '' : joinFiles(files, 'javascript', (name) => `// ${name}`),
+    modules,
+    dependencies: dependencies.filter(({ enabled }) => enabled),
+  };
+};
 
 // Dependency objects keep their identity until they are edited, so an
 // element-wise comparison detects real changes even though the filtered
@@ -87,25 +95,29 @@ const sameDependencies = (left: PreviewDependency[], right: PreviewDependency[])
 export const isSameDocument = (left: PreviewBundle, right: PreviewBundle) =>
   left.markup === right.markup &&
   left.scripts === right.scripts &&
+  sameModuleGraph(left.modules, right.modules) &&
   sameDependencies(left.dependencies, right.dependencies);
 
 // Origins the preview document's Content Security Policy must allow for
 // scripts and stylesheets.
-export const getPreviewOrigins = (bundle: PreviewBundle) => [...new Set(bundle.dependencies.flatMap(({ url }) => {
-  try {
-    const dependencyUrl = new URL(url);
-    return dependencyUrl.protocol === 'https:' ? [dependencyUrl.origin] : [];
-  } catch {
-    return [];
-  }
-}))];
+export const getPreviewOrigins = (bundle: PreviewBundle) => [...new Set([
+  ...bundle.dependencies.flatMap(({ url }) => {
+    try {
+      const dependencyUrl = new URL(url);
+      return dependencyUrl.protocol === 'https:' ? [dependencyUrl.origin] : [];
+    } catch {
+      return [];
+    }
+  }),
+  ...(bundle.modules?.origins || []),
+])];
 
 export const createPreviewShell = (channelId: string, dependencyOrigins: string[], appOrigin: string) => `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; script-src 'unsafe-inline' ${dependencyOrigins.join(' ')}; style-src 'unsafe-inline' ${dependencyOrigins.join(' ')}; img-src data: blob: https:; font-src data: blob: https:; connect-src data: blob: https: http: wss: ws:;" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; script-src 'unsafe-inline' blob: ${dependencyOrigins.join(' ')}; style-src 'unsafe-inline' ${dependencyOrigins.join(' ')}; img-src data: blob: https:; font-src data: blob: https:; connect-src data: blob: https: http: wss: ws:;" />
     <title>Frontend Fun preview</title>
     <style>#frontend-fun-root { display: contents; }</style>
     <style id="frontend-fun-styles"></style>
@@ -116,6 +128,9 @@ export const createPreviewShell = (channelId: string, dependencyOrigins: string[
       (() => {
         const channelId = ${JSON.stringify(channelId)};
         const appOrigin = ${JSON.stringify(appOrigin)};
+        const projectModuleOrigin = ${JSON.stringify(PROJECT_MODULE_ORIGIN)};
+        // Blob URL -> project file name, so module errors name the file.
+        const moduleNames = new Map();
         const root = document.getElementById('frontend-fun-root');
         const styles = document.getElementById('frontend-fun-styles');
         let lastRenderId = null;
@@ -189,12 +204,17 @@ export const createPreviewShell = (channelId: string, dependencyOrigins: string[
           };
         }
         const reportNetwork = (entry) => send({ type: 'preview:network', renderId: activeRenderId, ...entry });
+        // Bare imports only resolve when a .js file imports them, because
+        // .js files are where package names are collected for the import map.
+        const explainError = (message) => /Failed to resolve module specifier/.test(message)
+          ? message + ' Import npm packages from a .js file so the preview can map them.'
+          : message;
         const reportError = (category, error, line, column, source, recoverable = false) => send({
           type: 'preview:error',
           renderId: activeRenderId,
           category,
-          message: error instanceof Error ? error.message : String(error || 'Preview runtime error'),
-          source,
+          message: explainError(error instanceof Error ? error.message : String(error || 'Preview runtime error')),
+          source: moduleNames.get(source) || source,
           line: Number.isFinite(line) ? line : undefined,
           column: Number.isFinite(column) ? column : undefined,
           recoverable,
@@ -333,13 +353,70 @@ export const createPreviewShell = (channelId: string, dependencyOrigins: string[
           }
         };
 
+        // Must run before anything loads a module: each render is a fresh
+        // document, so this is its only import map.
+        const installImportMap = (graph) => {
+          const imports = { ...graph.packages };
+          for (const module of graph.modules) {
+            const url = URL.createObjectURL(new Blob([module.code + '\\n//# sourceURL=' + module.name], { type: 'text/javascript' }));
+            moduleNames.set(url, module.name);
+            imports[projectModuleOrigin + '/' + module.name] = url;
+            imports['./' + module.name] = url;
+          }
+          const importMap = document.createElement('script');
+          importMap.type = 'importmap';
+          importMap.textContent = JSON.stringify({ imports });
+          document.head.append(importMap);
+        };
+
+        // First stack frame inside a project file. Frames name a blob URL or,
+        // where the browser honours sourceURL, the file name itself.
+        const moduleErrorLocation = (error, fileNames) => {
+          for (const match of String(error?.stack || '').matchAll(/([^\\s()@]+):(\\d+):(\\d+)/g)) {
+            const source = moduleNames.get(match[1]) || match[1];
+            if (fileNames.has(source)) return { source, line: Number(match[2]), column: Number(match[3]) };
+          }
+          return null;
+        };
+
+        // Import every file in project order, so each evaluates once in the
+        // order classic scripts would run. Dynamic import() is used because
+        // its promise settles after evaluation and rejects with the reason;
+        // inline module scripts fire no load event in Chrome.
+        const runModules = async (graph) => {
+          const fileNames = new Set(graph.modules.map(({ name }) => name));
+          const packages = Object.keys(graph.packages);
+          for (const module of graph.modules) {
+            try {
+              await import(projectModuleOrigin + '/' + module.name);
+            } catch (error) {
+              const location = moduleErrorLocation(error, fileNames);
+              let message = String(error?.message || error)
+                .replace(/blob:[^\\s'"]+/g, (url) => moduleNames.get(url) || url)
+                .split(projectModuleOrigin + '/').join('./');
+              const loadFailed = error instanceof TypeError && /dynamically imported module|module specifier/i.test(message);
+              if (loadFailed && packages.length) message += '. One of its imports failed to load. Check these packages: ' + packages.join(', ');
+              const category = error?.name === 'SyntaxError' ? 'syntax' : loadFailed ? 'module' : 'runtime';
+              reportError(category, new Error(message), location?.line, location?.column, location?.source || module.name);
+              return;
+            }
+          }
+        };
+
         const render = async (bundle, renderId) => {
           activeRenderId = renderId;
           styles.textContent = bundle.styles;
           root.innerHTML = bundle.markup;
+          if (bundle.modules) installImportMap(bundle.modules);
           await loadDependencies(bundle.dependencies);
           await activateMarkupScripts();
-          if (bundle.scripts) {
+          if (bundle.modules?.problems.length) {
+            for (const problem of bundle.modules.problems) {
+              reportError('module', new Error(problem.message), problem.line, problem.column, problem.source);
+            }
+          } else if (bundle.modules) {
+            await runModules(bundle.modules);
+          } else if (bundle.scripts) {
             const projectScript = document.createElement('script');
             projectScript.textContent = bundle.scripts + '\\n//# sourceURL=frontend-fun-preview.js';
             document.body.append(projectScript);
