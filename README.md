@@ -16,6 +16,7 @@ Frontend Fun is a browser-based playground for writing, previewing, and sharing 
 - Local autosave and offline support
 - Multiple local projects with create, switch, rename, and delete
 - Starter templates: Blank, Landing page (Tailwind), Canvas animation, ES modules + npm, and React
+- Embeddable playgrounds for blogs and docs (`?project=<id>&embed`)
 - Remote save, share links, copies, and Project ID restore
 - Multi-file import and dependency-free ZIP export
 - Responsive Files, Code, Preview, and Terminal views
@@ -24,6 +25,8 @@ Frontend Fun is a browser-based playground for writing, previewing, and sharing 
 ## Usage
 
 Files use names like `index.html`, `styles_v2.css`, or `app-1.js`. Paths, spaces, and unsupported extensions are rejected. Files and projects can be renamed from the workbench. Projects autosave locally through IndexedDB, and the last open project is restored after reload. Use Project > New project... to start from a template and Open project... to switch between projects in this browser. Remote projects use an anonymous Project ID and shareable `?project=` URL. Opening one never overwrites the open project: it switches to a local copy of that project if one exists, or imports it as a new local project. Share links are read-only. A separate edit token remains in the owner's browser and is never included in the URL or returned by the read API.
+
+To embed a project in a blog post or docs page, use Project > Copy embed code. It saves the project and copies an `<iframe>` that loads `?project=<id>&embed`: a compact editor and preview with Reset and Open in Frontend Fun. Visitors can edit the code, but embeds never save anything, register the service worker, or touch the host's projects.
 
 Terminal shortcuts include `Ctrl+L`/`clear`, `Enter`, and backspace. New files can be created with `touch filename.css` or `touch filename.js`; HTML is kept as the single preview entry file. Existing CSS and JavaScript files can be removed with `rm filename.js`. `theme <name>`, `font <size>`, and `wrap on|off` change workbench settings, and `preview reload` restarts the preview. The preview runs in a sandboxed iframe, so preview code cannot access the editor DOM or local storage. Runtime errors are shown above the preview.
 

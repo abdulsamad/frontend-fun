@@ -16,6 +16,7 @@ import GlobalContainer, {
   WorkbenchFrame,
 } from './styles/GlobalContainer';
 import ProjectStateEffects from './state/ProjectStateEffects';
+import { isEmbedUrl } from './state/remoteProject';
 import { workbenchSettingsAtom } from './state/settings';
 import TopBar from './components/top-bar';
 
@@ -23,6 +24,10 @@ const Sidebar = lazy(() => import('./components/sidebar'));
 const Editor = lazy(() => import('./components/editor'));
 const Terminal = lazy(() => import('./components/terminal'));
 const PreviewPane = lazy(() => import('./components/output'));
+const EmbedWorkbench = lazy(() => import('./components/embed'));
+
+// Read once: an embed never turns into the full workbench without a reload.
+const EMBED = isEmbedUrl();
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
   state = { hasError: false };
@@ -187,8 +192,20 @@ const NarrowWorkbench = () => {
   );
 };
 
-const App = () => {
+const FullWorkbench = () => {
   const compact = useCompactLayout();
+  return (
+    <>
+      <ProjectStateEffects />
+      <WorkbenchFrame>
+        <TopBar />
+        <GlobalContainer>{compact ? <NarrowWorkbench /> : <DesktopWorkbench />}</GlobalContainer>
+      </WorkbenchFrame>
+    </>
+  );
+};
+
+const App = () => {
   const theme = useAtomValue(workbenchSettingsAtom).theme;
 
   // The theme variables style <html> and <body>, which sit outside React.
@@ -201,11 +218,7 @@ const App = () => {
       <GlobalStyles />
       <ToastContainer position='bottom-right' autoClose={4500} closeOnClick pauseOnHover theme='dark' />
       <AppErrorBoundary>
-        <ProjectStateEffects />
-        <WorkbenchFrame>
-          <TopBar />
-          <GlobalContainer>{compact ? <NarrowWorkbench /> : <DesktopWorkbench />}</GlobalContainer>
-        </WorkbenchFrame>
+        {EMBED ? <LazyPane label='project'><EmbedWorkbench /></LazyPane> : <FullWorkbench />}
       </AppErrorBoundary>
     </>
   );

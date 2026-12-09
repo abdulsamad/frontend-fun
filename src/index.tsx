@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { toast } from 'react-toastify';
 
 import App from './App';
+import { isEmbedUrl } from './state/remoteProject';
 
 import 'reseter.css';
 import 'react-toastify/dist/ReactToastify.css';
@@ -18,8 +19,11 @@ root.render(
 	</StrictMode>,
 );
 
+// Embeds skip offline install and update reloads: the host page owns that frame.
+const embed = isEmbedUrl();
+
 let reloadingForUpdate = false;
-if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+if (!embed && 'serviceWorker' in navigator && navigator.serviceWorker.controller) {
 	navigator.serviceWorker.addEventListener('controllerchange', () => {
 		if (reloadingForUpdate) return;
 		reloadingForUpdate = true;
@@ -27,7 +31,7 @@ if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
 	});
 }
 
-serviceWorkerRegistration.register({
+if (!embed) serviceWorkerRegistration.register({
 	onSuccess: () =>
 		toast.dark(
 			<div className='workbench-toast-content'>

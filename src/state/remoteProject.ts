@@ -87,9 +87,20 @@ export const readProjectIdFromUrl = () => {
 };
 
 export const projectShareUrl = (id: string) => {
-  const url = new URL(window.location.href);
+  const url = new URL(window.location.pathname, window.location.origin);
   url.searchParams.set('project', id);
   return url.toString();
+};
+
+// ?project=<id>&embed renders a minimal playground for other sites to
+// iframe. Edits there are never saved.
+export const isEmbedUrl = () => new URL(window.location.href).searchParams.has('embed');
+
+const escapeAttribute = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+
+export const projectEmbedCode = (id: string, name: string) => {
+  const src = `${projectShareUrl(id)}&embed`;
+  return `<iframe src="${escapeAttribute(src)}" title="${escapeAttribute(name)} - Frontend Fun" width="100%" height="480" style="border: 0; border-radius: 8px;" loading="lazy" allow="clipboard-write"></iframe>`;
 };
 
 // Keeps ?project= in the address bar in step with the open project.

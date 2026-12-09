@@ -18,7 +18,7 @@ import {
   refreshProjectListAtom,
 } from '../../state/projectLibrary';
 import { REMOTE_PROJECT_ID_PATTERN } from '../../state/projectStorage';
-import { projectShareUrl, saveRemoteProject, syncProjectUrl } from '../../state/remoteProject';
+import { projectEmbedCode, projectShareUrl, saveRemoteProject, syncProjectUrl } from '../../state/remoteProject';
 import { PROJECT_TEMPLATES, ProjectTemplate } from '../../state/templates';
 import { defaultWorkbenchSettings, FONT_SIZES, WORKBENCH_THEMES, workbenchSettingsAtom } from '../../state/settings';
 import { createZipBlob } from '../../utils/createZip';
@@ -469,15 +469,19 @@ const TopBar = () => {
     }
   };
 
-  const shareProject = async () => {
+  // Saves first so the copied link always shows the current code.
+  const copyProjectLink = async (kind: 'share' | 'embed') => {
     closeMenu();
     const id = await saveProject(false);
     if (!id) return;
+    const text = kind === 'share' ? projectShareUrl(id) : projectEmbedCode(id, store.get(projectNameAtom));
     try {
-      if (!await copyText(projectShareUrl(id))) throw new Error('Clipboard access was denied.');
-      toast.success('Share link copied.');
+      if (!await copyText(text)) throw new Error('Clipboard access was denied.');
+      toast.success(kind === 'share' ? 'Share link copied.' : 'Embed code copied.');
     } catch {
-      toast.error('The project was saved. Copy the share link from the address bar.');
+      toast.error(kind === 'share'
+        ? 'The project was saved. Copy the share link from the address bar.'
+        : 'The project was saved, but the embed code could not be copied.');
     }
   };
 
@@ -564,7 +568,8 @@ const TopBar = () => {
               <button type='button' onClick={() => openDialog({ kind: 'rename-project', value: projectName, error: '' })}>Rename project</button>
               <hr />
               <button type='button' disabled={isSaving} onClick={() => { closeMenu(); void saveProject(); }}>{isSaving ? 'Saving...' : 'Save'}</button>
-              <button type='button' disabled={isSaving} onClick={() => void shareProject()}>Copy share link</button>
+              <button type='button' disabled={isSaving} onClick={() => void copyProjectLink('share')}>Copy share link</button>
+              <button type='button' disabled={isSaving} onClick={() => void copyProjectLink('embed')}>Copy embed code</button>
               <button type='button' onClick={exportZip}>Export ZIP</button>
               <hr />
               <button type='button' disabled={!activeProjectId} onClick={() => activeProjectId && openDialog({ kind: 'delete-project', projectId: activeProjectId, projectName })}>Delete project</button>
@@ -589,7 +594,7 @@ const TopBar = () => {
             </SettingsPanel>
           </Menu>
           <ResetButton type='button' onClick={() => openDialog({ kind: 'reset-project' })}>Reset</ResetButton>
-          <ShareButton type='button' disabled={isSaving} onClick={() => void shareProject()}>{isSaving ? 'Saving...' : 'Share'}</ShareButton>
+          <ShareButton type='button' disabled={isSaving} onClick={() => void copyProjectLink('share')}>{isSaving ? 'Saving...' : 'Share'}</ShareButton>
         </Controls>
       </WorkbenchTopBar>
 
