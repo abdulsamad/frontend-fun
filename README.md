@@ -23,7 +23,7 @@ Frontend Fun is a browser-based playground for writing, previewing, and sharing 
 
 ## Usage
 
-Files use names like `index.html`, `styles_v2.css`, or `app-1.js`. Paths, spaces, and unsupported extensions are rejected. Files and projects can be renamed from the workbench.
+Files use names like `index.html`, `styles_v2.css`, or `app-1.js`. Paths, spaces, and unsupported extensions are rejected. Files and projects can be renamed from the workbench. The preview shows a single page: `#id` links jump within it as usual, and links to other pages are not followed (the console explains why).
 
 Projects autosave in the browser, and the last open project is restored after reload. Use Project > New project... to start from a template and Open project... to switch between projects. Share creates an anonymous Project ID and a `?project=` link. Opening a share link never overwrites the open project: it switches to the local copy of that project if one exists, or adds it as a new local project. Open by ID loads the latest saved version, and asks first when a local copy would be replaced. Share links are read-only; only the browser that shared a project can update it.
 

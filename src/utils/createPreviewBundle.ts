@@ -112,10 +112,16 @@ export const getPreviewOrigins = (bundle: PreviewBundle) => [...new Set([
   ...(bundle.modules?.origins || []),
 ])];
 
+// A srcdoc document resolves relative URLs against the app's address, so a
+// '#section' link would load the app inside the preview, which the app's
+// framing policy blocks. The base makes '#' links same-document jumps (with
+// :target and hashchange) as on a normal page. It comes before the CSP, whose
+// base-uri 'none' keeps project markup from replacing it.
 export const createPreviewShell = (channelId: string, dependencyOrigins: string[], appOrigin: string) => `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <base href="about:srcdoc" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; script-src 'unsafe-inline' blob: ${dependencyOrigins.join(' ')}; style-src 'unsafe-inline' ${dependencyOrigins.join(' ')}; img-src data: blob: https:; font-src data: blob: https:; connect-src data: blob: https: http: wss: ws:;" />
     <title>Frontend Fun preview</title>
@@ -295,6 +301,17 @@ export const createPreviewShell = (channelId: string, dependencyOrigins: string[
           reportError('network', new Error(target.tagName.toLowerCase() + ' resource failed to load'), undefined, undefined, source, true);
         }, true);
         window.addEventListener('unhandledrejection', (event) => reportError('runtime', event.reason));
+        // Only '#' links have somewhere to go in a one-page preview. Following
+        // a relative link such as 'about.html' would leave a blank frame, so
+        // keep the page and say why. Runs after project handlers, so links a
+        // project handles itself are left alone.
+        window.addEventListener('click', (event) => {
+          if (event.defaultPrevented || !(event.target instanceof Element)) return;
+          const href = event.target.closest('a[href]')?.getAttribute('href')?.trim();
+          if (!href || href.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(href)) return;
+          event.preventDefault();
+          console.warn('"' + href + '" was not opened: the preview runs a single page. Use #id links to move within it.');
+        });
         window.addEventListener('securitypolicyviolation', (event) => reportError('security', event.violatedDirective, undefined, undefined, event.blockedURI));
 
         const waitForResource = (element, url, category) => new Promise((resolve) => {
