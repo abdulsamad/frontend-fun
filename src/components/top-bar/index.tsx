@@ -3,10 +3,9 @@ import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { toast } from 'react-toastify';
 import styled from 'styled-components';
 
-import { projectDependenciesAtom, projectFilesAtom, projectNameAtom, renameProjectAtom, resetProjectAtom } from '../../state/projectAtoms';
+import { DEFAULT_PROJECT_NAME, projectDependenciesAtom, projectFilesAtom, projectNameAtom, renameProjectAtom, resetProjectAtom } from '../../state/projectAtoms';
 import {
   activeProjectIdAtom,
-  blankProject,
   byMostRecent,
   createProjectAtom,
   deleteProjectAtom,
@@ -20,6 +19,7 @@ import {
 } from '../../state/projectLibrary';
 import { REMOTE_PROJECT_ID_PATTERN } from '../../state/projectStorage';
 import { projectShareUrl, saveRemoteProject, syncProjectUrl } from '../../state/remoteProject';
+import { PROJECT_TEMPLATES, ProjectTemplate } from '../../state/templates';
 import { defaultWorkbenchSettings, FONT_SIZES, WORKBENCH_THEMES, workbenchSettingsAtom } from '../../state/settings';
 import { createZipBlob } from '../../utils/createZip';
 import { WorkbenchTopBar } from '../../styles/GlobalContainer';
@@ -257,7 +257,32 @@ const ProjectList = styled.ul`
   li > button:last-child:hover { color: var(--workbench-danger); }
 `;
 
+const TemplateList = styled.ul`
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  button {
+    display: grid;
+    gap: 3px;
+    inline-size: 100%;
+    padding: 9px 11px;
+    border: 1px solid var(--workbench-border);
+    border-radius: 4px;
+    background: var(--workbench-editor);
+    color: var(--workbench-text);
+    cursor: pointer;
+    text-align: start;
+  }
+
+  button:hover { border-color: var(--workbench-focus); }
+  small { color: var(--workbench-muted); font-size: 0.6875rem; }
+`;
+
 type Dialog =
+  | { kind: 'new-project' }
   | { kind: 'rename-project'; value: string; error: string }
   | { kind: 'open-project'; value: string; error: string }
   | { kind: 'reset-project' }
@@ -395,11 +420,16 @@ const TopBar = () => {
     void action(false);
   };
 
-  const newProject = () => replaceOpenProject(async () => {
-    closeMenu();
+  const createFromTemplate = (template: ProjectTemplate) => replaceOpenProject(async () => {
+    closeDialog();
     try {
-      await createProject(blankProject());
-      toast.success('New project created.');
+      await createProject({
+        name: template.id === 'blank' ? DEFAULT_PROJECT_NAME : template.name,
+        files: template.files,
+        dependencies: template.dependencies,
+        remote: null,
+      });
+      toast.success(`${template.name} project created.`);
     } catch (error) {
       toast.error(errorMessage(error, 'The project could not be created.'));
     }
@@ -529,7 +559,7 @@ const TopBar = () => {
           <Menu ref={menuRef}>
             <summary><span className='full-label'>Project</span><span className='compact-label'>Proj</span></summary>
             <ProjectMenuPanel>
-              <button type='button' onClick={newProject}>New project</button>
+              <button type='button' onClick={() => openDialog({ kind: 'new-project' })}>New project...</button>
               <button type='button' onClick={openProjectDialog}>Open project...</button>
               <button type='button' onClick={() => openDialog({ kind: 'rename-project', value: projectName, error: '' })}>Rename project</button>
               <hr />
@@ -564,6 +594,22 @@ const TopBar = () => {
       </WorkbenchTopBar>
 
       <WorkbenchDialog ref={dialogRef} onCancel={closeDialog} onClick={closeDialogOnBackdrop} onClose={() => dispatchDialog({ type: 'close' })}>
+        {dialog?.kind === 'new-project' && (
+          <form method='dialog'>
+            <h2>New project</h2>
+            <TemplateList aria-label='Project templates'>
+              {PROJECT_TEMPLATES.map((template) => (
+                <li key={template.id}>
+                  <button type='button' onClick={() => createFromTemplate(template)}>
+                    <strong>{template.name}</strong>
+                    <small>{template.description}</small>
+                  </button>
+                </li>
+              ))}
+            </TemplateList>
+            <DialogActions>{cancelButton}</DialogActions>
+          </form>
+        )}
         {dialog?.kind === 'reset-project' && (
           <form onSubmit={confirmResetProject}>
             <h2>Reset this project?</h2><p>This clears every file, removes dependencies, and disconnects the saved project. This cannot be undone.</p>
