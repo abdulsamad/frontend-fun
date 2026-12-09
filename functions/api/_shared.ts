@@ -101,11 +101,12 @@ export const parseFilesPayload = async (request: Request) => {
   if (!filesData) return { error: respond(400, { err: 'Invalid files data.' }) };
   const dependencies = validateDependencies(body?.dependencies);
   if (!dependencies) return { error: respond(400, { err: 'Invalid preview dependencies.' }) };
-  const projectName = body?.projectName === undefined ? 'Untitled project' : body.projectName.trim();
+  const projectName: unknown = body?.projectName === undefined ? 'Untitled project' : body.projectName;
   if (!isValidProjectName(projectName)) return { error: respond(400, { err: 'Invalid project name.' }) };
-  const serialized = JSON.stringify({ filesData, dependencies, projectName });
+  const name = projectName.trim();
+  const serialized = JSON.stringify({ filesData, dependencies, projectName: name });
   if (new TextEncoder().encode(serialized).byteLength > MAX_PROJECT_SIZE) {
     return { error: respond(413, { err: 'Project is larger than the 5 MiB remote save limit.' }) };
   }
-  return { filesData, dependencies, projectName, serialized };
+  return { filesData, dependencies, projectName: name, serialized };
 };

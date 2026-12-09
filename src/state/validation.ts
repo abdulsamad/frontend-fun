@@ -36,11 +36,13 @@ export const isValidFile = (file: unknown): file is ProjectFile => {
   );
 };
 
+// Validators return fresh objects with only the known fields, so extra keys
+// in stored or submitted data are never kept, saved, or served back.
 export const validateFiles = (value: unknown): ProjectFile[] | null => {
   if (!Array.isArray(value) || value.length < 1 || value.length > MAX_FILES) return null;
   const files = value.filter(isValidFile);
   if (files.length !== value.length || new Set(files.map((file) => file.name.toLowerCase())).size !== files.length) return null;
-  return files;
+  return files.map(({ name, language, value: content }) => ({ name, language, value: content }));
 };
 
 export const isValidDependency = (value: unknown): value is PreviewDependency => {
@@ -64,7 +66,7 @@ export const validateDependencies = (value: unknown): PreviewDependency[] | null
   if (!Array.isArray(value) || value.length > MAX_DEPENDENCIES) return null;
   const dependencies = value.filter(isValidDependency);
   return dependencies.length === value.length && new Set(dependencies.map(({ id }) => id)).size === dependencies.length
-    ? dependencies
+    ? dependencies.map(({ id, type, url, enabled }) => ({ id, type, url, enabled }))
     : null;
 };
 

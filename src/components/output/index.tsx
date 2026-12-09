@@ -258,6 +258,11 @@ const Preview = ({ defaultDevtoolsCollapsed = false }: { defaultDevtoolsCollapse
   // A layout effect attaches the listener in the same commit that mounts the
   // iframe, before its document can post 'preview:ready'.
   useLayoutEffect(() => {
+    // Each preview document asks for its bundle once. Project code can repeat
+    // the request, so one frame gets an answer at most once a second: it
+    // cannot make the app copy a large bundle in a tight loop, and a document
+    // that reloads itself still renders. Reloads use a new frame anyway.
+    let lastAnswer: { frame: Window | null; at: number } = { frame: null, at: 0 };
     const handleMessage = (event: MessageEvent<unknown>) => {
       const frameWindow = iframeRef.current?.contentWindow;
       const data = event.data;
@@ -265,6 +270,9 @@ const Preview = ({ defaultDevtoolsCollapsed = false }: { defaultDevtoolsCollapse
       const message = data as Record<string, unknown>;
       if (message.channelId !== channelId) return;
       if (message.type === 'preview:ready') {
+        const now = Date.now();
+        if (lastAnswer.frame === frameWindow && now - lastAnswer.at < 1000) return;
+        lastAnswer = { frame: frameWindow, at: now };
         dispatch({ type: 'reset' });
         frameWindow.postMessage({ type: 'preview:render', channelId, bundle: latestBundle.current } satisfies PreviewHostMessage, '*');
       } else if (message.type === 'preview:rendered') {

@@ -47,6 +47,12 @@ registerRoute(
       return false;
     }
 
+    // Embeds load from the network: the cached shell is the full app, whose
+    // headers forbid framing by other sites.
+    if (url.searchParams.has('embed')) {
+      return false;
+    }
+
     // If this looks like a URL for a resource, because it contains
     // a file extension, skip.
     if (url.pathname.match(fileExtensionRegexp)) {

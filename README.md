@@ -64,15 +64,15 @@ Monaco Editor -> updateActiveFileAtom -> projectFilesAtom
 
 `App.tsx` selects the desktop or compact workbench from a media query. Desktop panes use Allotment for horizontal and vertical resizing. Compact layouts keep a visited view mounted after it is opened so local panel state is preserved while unvisited panels remain unloaded.
 
-Explorer, editor, preview, and terminal modules are loaded with React lazy imports. This keeps Monaco and Emmet code separate from xterm, and xterm styles load with the terminal chunk.
+Explorer, editor, preview, and terminal modules are loaded with React lazy imports. This keeps Monaco and Emmet code separate from xterm, and xterm styles load with the terminal chunk. Monaco and its language workers are bundled with the app instead of loaded from a CDN, so no third-party script runs in the app origin, and the service worker precaches them for offline editing.
 
 ### Preview pipeline
 
 `createPreviewBundle` groups validated files into markup, styles, and scripts. The parent application sends that bundle to a sandboxed iframe through `postMessage`; source and channel checks prevent unrelated messages from changing preview state.
 
-CSS is assigned through `textContent`, so values containing closing style tags cannot escape into the iframe shell. In module mode, `createModuleGraph` uses es-module-lexer to find imports, rewrites `./file.js` imports to stable URLs, and collects npm package names. The iframe turns each file into a blob URL and installs an import map, because a module loaded from a blob URL cannot resolve relative imports on its own. CSS-only edits update the existing document without remounting it. HTML or JavaScript edits create a new iframe revision, which resets prior document and script state. Render IDs prevent duplicate script execution, while runtime errors and unhandled promise rejections are reported to the preview toolbar.
+CSS is assigned through `textContent`, so values containing closing style tags cannot escape into the iframe shell. In module mode, `createModuleGraph` uses es-module-lexer to find imports, rewrites `./file.js` imports to stable URLs, and collects npm package names. The iframe turns each file into a blob URL and installs an import map, because a module loaded from a blob URL cannot resolve relative imports on its own. CSS-only edits update the existing document without remounting it. HTML or JavaScript edits create a new iframe revision, which resets prior document and script state. A one-time render flag prevents duplicate script execution, while runtime errors and unhandled promise rejections are reported to the preview toolbar.
 
-Preview code can connect to external APIs with fetch, XHR, WebSocket, and EventSource. The opaque iframe origin, an app-origin request guard, and server-side fetch metadata checks prevent preview code from reading or mutating Frontend Fun project APIs and R2-backed storage.
+Preview code can connect to external APIs with fetch, XHR, WebSocket, and EventSource. The opaque iframe origin, an app-origin request guard, and server-side fetch metadata checks prevent preview code from reading or mutating Frontend Fun project APIs and R2-backed storage. The worker also sends `frame-ancestors 'none'` and `Cross-Origin-Opener-Policy: same-origin` for the full app, so other sites cannot frame it for clickjacking or script it from an opener window. Embed URLs stay frameable; they keep no local data.
 
 ### Persistence and remote storage
 

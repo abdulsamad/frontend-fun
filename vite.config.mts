@@ -16,6 +16,9 @@ export default defineConfig({
       injectRegister: null,
       injectManifest: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,ttf,json}'],
+        // The bundled editor core and its TypeScript worker are 2-7 MB, so
+        // the editor works offline too.
+        maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
       },
     }),
   ],

@@ -33,13 +33,28 @@ const forbiddenApiResponse = () => new Response(JSON.stringify({ err: 'Cross-ori
   },
 });
 
+// Other sites may not frame the full app, where a hidden frame could trick a
+// visitor into clicking Share, Delete, or Reset (clickjacking). It also cannot
+// be scripted from a window that opened it. Embeds (?embed) are made to be
+// framed, and they keep no local data and have no destructive actions.
+const withPageSecurityHeaders = async (request: Request, response: Promise<Response>) => {
+  const page = await response;
+  if (!page.headers.get('Content-Type')?.includes('text/html') || new URL(request.url).searchParams.has('embed')) return page;
+  const secured = new Response(page.body, page);
+  secured.headers.set('Content-Security-Policy', "frame-ancestors 'none'");
+  secured.headers.set('X-Frame-Options', 'DENY');
+  secured.headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+  return secured;
+};
+
 export default {
   fetch(request: Request, env: Env, context: ExecutionContext) {
     const handler = routes[new URL(request.url).pathname];
-    if (handler && (
+    if (!handler) return withPageSecurityHeaders(request, env.ASSETS.fetch(request));
+    if (
       request.headers.get(CLIENT_REQUEST_HEADER) !== '1' ||
       rejectCrossOriginApiRequest(request)
-    )) return forbiddenApiResponse();
-    return handler ? handler({ request, env, waitUntil: context.waitUntil, next: () => env.ASSETS.fetch(request) } as never) : env.ASSETS.fetch(request);
+    ) return forbiddenApiResponse();
+    return handler({ request, env, waitUntil: context.waitUntil, next: () => env.ASSETS.fetch(request) } as never);
   },
 };

@@ -19,6 +19,7 @@ import Icon from '../Icon';
 import EditorGroup, { Breadcrumbs, EditorSurface, EmptyEditorHint, StatusBar, StatusGroup } from './Editor';
 import { ActionButton, CloseButton, EditorActions, EditorTabs, Tab, TabButton, TabList } from './Nav';
 import { customTheme, oneDarkProTheme, oneDarkTheme } from './themes';
+import './monaco';
 
 const MONACO_THEMES: Record<WorkbenchTheme, string> = {
   'vscode-dark': 'frontend-fun-dark',
